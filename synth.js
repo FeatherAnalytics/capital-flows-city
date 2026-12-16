@@ -86,7 +86,7 @@ const TRADE_COUNT = 14000;
 const ACCOUNT_COUNT = 3000;
 const WHALE_COUNT = 60;
 
-export function createPRNG(seed) {
+function createPRNG(seed) {
   let a = seed >>> 0;
   return function mulberry32() {
     a = (a + 0x6D2B79F5) >>> 0;
@@ -134,11 +134,28 @@ function lastTradingDay(today) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function shuffled(rng, items) {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// Each city lists its own selection of the catalog and puts its districts and
+// neighborhoods in its own order, so the seed decides the layout as well as
+// the trades. None of this depends on the scenario.
 function buildSecurities(rng) {
   const securities = {};
-  for (const [district, neighborhoods] of Object.entries(SECURITIES)) {
-    const districtSize = Object.values(neighborhoods).reduce((n, list) => n + list.length, 0);
-    for (const [neighborhood, tickers] of Object.entries(neighborhoods)) {
+  for (const district of shuffled(rng, Object.keys(SECURITIES))) {
+    const listed = shuffled(rng, Object.entries(SECURITIES[district])).map(([neighborhood, tickers]) => {
+      const share = 0.7 + rng() * 0.3;
+      const kept = tickers.filter(() => rng() < share);
+      return [neighborhood, kept.length ? kept : tickers.slice(0, 1)];
+    });
+    const districtSize = listed.reduce((n, [, tickers]) => n + tickers.length, 0);
+    for (const [neighborhood, tickers] of listed) {
       tickers.forEach((ticker, rank) => {
         const key = `${district}|${neighborhood}|${ticker}`;
         // Listed roughly most-traded first; jitter reshuffles popularity per city.
