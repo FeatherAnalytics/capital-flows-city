@@ -2,125 +2,90 @@
 
 [**Live Demo**](https://www.featheranalytics.dev/capital-flows-city/)
 
-A 3D cityscape where buildings represent securities, districts represent asset classes, and animated flows of capital between them become visible paths through a living city. All data is synthetically generated — each page load produces a unique city.
+A 3D city where buildings are securities, districts are asset classes, and every moving dot is one trade carrying money from what was sold to what was bought. Tickers and issuers are real names (bond coupons and maturities are illustrative); every account, trade, and dollar amount is generated in your browser.
 
-## What It Shows
+## How to read it
 
-- **Districts** = Asset classes (Stocks, ETFs, Bonds, Mutual Funds, Options, Futures, Cash)
-- **Neighborhoods** = Sub-types (Common Stock, Bond ETF, ADR, REIT, etc.)
-- **Buildings** = Individual tickers with procedurally generated names
+- **Districts** — asset classes: Stocks, ETFs, Options, Bonds, Mutual Funds, Futures, and Cash at the center.
+- **Neighborhoods** — sub-types within a district, such as Technology stocks or Treasury bonds. Building color is its district's color, shaded by neighborhood.
+- **Height** — gross dollars traded (bought plus sold), on a log scale.
+- **Lit floors** — how evenly trading is spread across accounts (a Gini coefficient over each account's dollars traded; a security traded by a single account counts as fully concentrated). Dark lower floors mean a few accounts did most of it. Easiest to see in Night mode.
+- **Roof** — net flow: green when more money came in than went out, red for the reverse, dark when net flow is within 10% of the gross dollars traded.
+- **Dots** — individual trades, sized by amount. A dot waits in its district's lot, or in the central cash plaza when it changes district, for as long as the money sat in cash.
+- **Arcs** — hover or click a building to see its 25 largest routes: orange for money out, blue for money in.
 
-Building height encodes flow volume (log-scaled). Window lighting encodes net flow direction and ownership concentration. Hovering a building reveals curved arcs connecting it to every ticker it exchanged capital with — thicker arcs for larger flows, with animated dots during timelapse playback.
+Click or tap a building for a detail card with its totals and top routes; click a route to fly to the other end.
 
-## Running Locally
+## One trade list, three scenarios
+
+The generator produces a single list of 14,000 trades across about 2,700 accounts, and everything on screen is computed from that list: building heights, arcs, statistics, and the dots. Pick a scenario from the toolbar:
+
+- **Balanced day** — ordinary two-way trading.
+- **Sector rotation** — money leaves technology for energy, financials, and industrials.
+- **Flight to safety** — stocks and options are sold into cash, Treasuries, and gold.
+
+**New city** generates a fresh seed. The seed is shown under the title; add it to the URL to get the same trades again:
+
+```
+http://localhost:8000/?seed=42&scenario=flight
+```
+
+The trading date is the last weekday before today (market holidays are ignored), so it changes with the calendar while the trades for a seed do not.
+
+## Running locally
 
 Serve the directory with any static HTTP server:
 
 ```bash
 python3 -m http.server
-# or
-npx -y http-server -p 8000
 ```
 
-Open [http://localhost:8000](http://localhost:8000). The visualization generates synthetic data automatically — no data files needed.
+Open [http://localhost:8000](http://localhost:8000). There is no build step.
 
-### Shareable Seeds
+Run the tests with Node 20 or later:
 
-Append `?seed=N` to the URL to pin the random seed. Same seed produces the same city every time, so you can share a specific cityscape with someone else:
-
+```bash
+node --test tests/
 ```
-http://localhost:8000/?seed=42
-```
-
-Without a seed parameter, each page load generates a fresh city.
 
 ### Controls
 
-- **Click and drag** to rotate the cityscape
-- **Scroll** to zoom in/out
-- **Hover** a building to see ticker details and flow connections
-- **Timeline scrubber** to navigate through the trading day
-- **Play/pause** for timelapse playback with speed control (0.25x–5x)
-- **Light/dark mode** toggle in the top-right stats panel
+- **Drag** to rotate, **right-drag** to pan, **scroll** or pinch to zoom
+- **Click or tap** a building for details; click empty ground or press **Esc** to reset
+- **Space** play/pause, **←/→** step five minutes, **1–8** camera presets, **N** night mode, **F** filters
+- **Filters** — ticker search, cross-district only, minimum trades per route, neighborhood. Filters apply to buildings, arcs, and dots together.
 
-## Using Your Own Data
+## Using your own trades
 
-To visualize real capital flow data, place your data files in the `data/` directory. When data files are present, the visualization loads them instead of generating synthetic data.
-
-### Data Files
-
-**`data/flows.json`** (required) — Aggregated building-to-building flows. Accepts two formats:
-
-**Plain array** (simplest — just an array of flow objects):
-
-```json
-[
-  {
-    "from_district": "Stocks",
-    "to_district": "ETFs",
-    "from_neighborhood": "Technology",
-    "to_neighborhood": "Equity ETF",
-    "from_building": "AAPL",
-    "to_building": "SPY",
-    "from_building_label": "Apple Inc",
-    "to_building_label": "SPDR S&P 500",
-    "trade_date": "2026-05-12",
-    "flow_count": 25,
-    "unique_accounts": 12,
-    "total_sell_amount": 500000.00,
-    "total_buy_amount": 495000.00,
-    "avg_hours_in_cash": 0.5
-  },
-  ...
-]
-```
-
-**Compressed format** (for large datasets — uses lookup tables for smaller file size):
+Put a file at `data/trades.json` and open the page with `?data` in the URL. The file has the same shape the generator produces:
 
 ```json
 {
-  "lookups": {
-    "fd": ["Stocks", "ETFs", ...],
-    "td": ["Stocks", "ETFs", ...],
-    "fn": ["Technology", "Equity ETF", ...],
-    "tn": ["Technology", "Equity ETF", ...],
-    "fb": ["AAPL", "SPY", ...],
-    "tb": ["AAPL", "SPY", ...],
-    "fl": ["Apple Inc", "SPDR S&P 500", ...],
-    "tl": ["Apple Inc", "SPDR S&P 500", ...],
-    "dt": ["2026-05-12"]
+  "tradeDate": "2026-05-12",
+  "securities": {
+    "Stocks|Technology|AAPL": { "district": "Stocks", "neighborhood": "Technology", "ticker": "AAPL" },
+    "ETFs|Broad Market|SPY": { "district": "ETFs", "neighborhood": "Broad Market", "ticker": "SPY" }
   },
-  "fields": ["from_district", "to_district", "from_neighborhood", "to_neighborhood",
-             "from_building", "to_building", "from_building_label", "to_building_label",
-             "trade_date", "flow_count", "unique_accounts",
-             "total_sell_amount", "total_buy_amount", "avg_hours_in_cash"],
-  "rows": [[0, 1, 0, 1, 0, 1, 0, 1, 0, 25, 12, 500000.00, 495000.00, 0.5], ...]
+  "trades": [
+    { "account": "A1", "minute": 571.5, "fromKey": "Stocks|Technology|AAPL", "toKey": "ETFs|Broad Market|SPY", "amount": 2500, "minutesInCash": 12 }
+  ]
 }
 ```
 
-Valid districts: `Stocks`, `ETFs`, `Bonds`, `Options`, `Mutual Funds`, `Futures`, `Cash`.
+`minute` is minutes after midnight, `district` must be one of the seven districts above, and only one Cash security is supported. A missing or malformed file shows an error instead of falling back to synthetic data. The `data/` directory is git-ignored.
 
-**`data/timeline.json`** (optional) — Defines the timelapse time range and bucket files. If omitted, the timelapse defaults to standard market hours (9:30 AM – 4:00 PM ET) with synthetic flows. Bucket files go in `data/buckets/`. See the Python pipeline scripts for the expected format.
+## Code layout
 
-### Pipeline Scripts
-
-The `sql/` and Python scripts (`bq_export.py`, `postprocess.py`, `compress_viz_data.py`) can produce these files from BigQuery data. The compression step is optional — the visualization accepts both plain and compressed formats.
-
-## Tech Stack
-
-| Layer | Technology |
+| File | Role |
 |---|---|
-| Visualization | Three.js r160 (CDN), vanilla JS/CSS |
-| Data generation | `synth.js` (client-side ES module) |
-| Pipeline (optional) | Python + BigQuery for real data |
+| `synth.js` | Seeded trade generator and scenarios |
+| `model.js` | Aggregates trades into buildings, routes, and totals; filter logic |
+| `layout.js` | District polygons, parking lots, and building placement |
+| `app.js` | Three.js rendering, playback, and interaction |
+| `index.html`, `styles.css`, `mobile.css` | Page and styles |
 
-## Features
+Three.js r160 loads from a CDN; `synth.js`, `model.js`, and `layout.js` have no dependencies and run under Node for the tests.
 
-- **Synthetic data generation** — unique city on every page load, shareable via seed URLs
-- **Light/dark mode** — toggle with the theme button; persists via localStorage
-- **Timelapse playback** — watch capital flows animate through a trading day
-- **District-based layout** — each asset class occupies its own city district with neighborhood sub-zones
-- **Flow visualization** — curved arcs with thickness proportional to flow size, animated dots during playback
-- **Hover details** — building tooltips with volume, flow count, unique accounts, and time-in-cash metrics
-- **Filters** — filter by ticker, minimum volume, and district
-- **Custom data support** — drop your own data files in `data/` to override the generator
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md). You may use, modify, and share this for any noncommercial purpose, provided you keep the copyright notice at the top of the license file.

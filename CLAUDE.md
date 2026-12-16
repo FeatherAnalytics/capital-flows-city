@@ -46,6 +46,18 @@ Fixed colors, same in both themes.
 | Bonds              | `#F59E0B` |
 | Mutual Funds       | `#10B981` |
 
+### Encoding Colors
+
+Fixed colors, same in both themes. They carry meaning, so do not reuse them for decoration.
+
+| Meaning                 | Hex       |
+|-------------------------|-----------|
+| Arc / route: money out  | `#FB923C` |
+| Arc / route: money in   | `#38BDF8` |
+| Roof: net inflow        | `#22C55E` |
+| Roof: net outflow       | `#EF4444` |
+| Roof: roughly balanced  | `#334155` |
+
 ---
 
 ## Typography
@@ -71,7 +83,7 @@ Loaded via Google Fonts:
 | Tooltips            | 12px   | —      | Tooltip headings 14px                   |
 | Muted hints         | 11px   | —      | `color: var(--color-text-muted)`        |
 | Title bar heading   | 16px   | 600    | `letter-spacing: 1px`                   |
-| Stat values         | 14px   | 600    | `color: #fff`                           |
+| Stat values         | 14px   | 600    | `color: var(--color-text)`              |
 | Timeline date       | 12px   | —      | `font-family: var(--font-mono)`         |
 
 ---
@@ -86,7 +98,6 @@ Base class `.pill` — pill-shaped buttons with rounded corners.
 .pill            /* Base: 6px 16px padding, 13px font, border-radius: 999px */
 .pill--primary   /* Emerald fill, white text */
 .pill--secondary /* Translucent gray fill, white text */
-.pill--disabled  /* Muted fill, muted text, no pointer events */
 .pill--sm        /* Compact: 4px 12px padding, 11px font */
 ```
 
@@ -108,11 +119,11 @@ All panels share: `var(--color-surface)` background, `var(--color-border)` borde
 | `#stats`             | Top-right fixed      | Aggregate stats          |
 | `#toolbar`           | Top-center fixed     | Date period, filters     |
 | `#timelapse-controls`| Below toolbar        | Play/pause, scrubber, speed |
-| `#tooltip`           | Follows cursor       | Building hover details   |
-| `#flow-tooltip`      | Follows cursor       | Flow arc hover details   |
+| `#tooltip`           | Follows cursor       | Building and trade hover details |
+| `#detail-card`       | Bottom-left fixed    | Selected building totals and top routes |
 | `#title-bar`         | Bottom-center fixed  | Project title            |
-| `#controls-hint`     | Right side fixed     | Mouse control hints      |
-| `#filter-panel`      | Below toolbar        | Filter inputs (toggled)  |
+| `#controls-hint`     | Right side fixed     | Night mode, camera presets, control hints |
+| `#filter-panel`      | Below timeline       | Filter inputs (toggled)  |
 
 ---
 
@@ -123,7 +134,7 @@ All panels share: `var(--color-surface)` background, `var(--color-border)` borde
 1. CSS custom properties are defined on `:root` (defaults to dark) and overridden on `[data-theme="light"]`.
 2. The `#theme-toggle` button calls `toggleTheme()`, which toggles `data-theme` on `<html>`.
 3. User preference is saved to `localStorage` under the key `cfcTheme` (values: `"dark"` or `"light"`).
-4. On page load, the saved theme is restored from `localStorage` before first paint.
+4. On page load, an inline script in `<head>` restores the saved theme from `localStorage` before first paint.
 
 ### Adding New Theme-Aware Styles
 
@@ -141,4 +152,13 @@ background: rgba(15, 23, 42, 0.92);
 
 ### Theme Toggle Button
 
-Fixed position, top-right (offset to avoid overlapping `#stats` panel). Shows moon icon in dark mode, sun icon in light mode.
+Sits in the `#stats` panel heading. Shows moon icon in dark mode, sun icon in light mode.
+
+---
+
+## Code Layout
+
+- `synth.js`, `model.js`, `layout.js` are pure modules with no DOM or Three.js dependency; keep them that way so `node --test tests/` can run them.
+- `app.js` owns rendering and interaction. Every building's visibility, color, and label is derived in `refreshExploration()` from `filterState`, `selectedKey`, and `hoveredKey`; change state and call it instead of painting instances elsewhere.
+- Dots are positioned purely from the playback time, so seeking, looping, and filter changes call `rebuildDots()` and never mutate dots incrementally.
+- Styles live in `styles.css` (desktop) and `mobile.css` (small screens).
