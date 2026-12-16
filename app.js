@@ -3,9 +3,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
-import { generateCity, createPRNG, SCENARIOS, MARKET_OPEN, MARKET_CLOSE } from './synth.js';
+import { generateCity, SCENARIOS, MARKET_OPEN, MARKET_CLOSE } from './synth.js';
 import { aggregate, applyFilters, validateCity, routeKey } from './model.js';
-import { computeDistrictLayout, computeParkingLots, placeBuildings, OUTER_DISTRICTS, CENTER_DISTRICT } from './layout.js';
+import { computeCityLayout, streetRoute, plazaSlot, tripTiming, OUTER_DISTRICTS, CENTER_DISTRICT, FOOTPRINT, BLOCK, PLAZA_HALF } from './layout.js';
 
 const COLORS = {
   'Stocks': 0xF43F5E, 'ETFs': 0x3B82F6, 'Bonds': 0xF59E0B, 'Mutual Funds': 0x10B981,
@@ -13,18 +13,25 @@ const COLORS = {
 };
 const OUTFLOW_COLOR = 0xFB923C;
 const INFLOW_COLOR = 0x38BDF8;
-const ROOF_COLORS = { in: 0x22C55E, out: 0xEF4444, flat: 0x334155 };
+const FACADE_COLOR = new THREE.Color(0x8B93A1);
+const PAVEMENT_COLOR = new THREE.Color(0x4A4F5A);
 const DIM_COLOR = new THREE.Color(0x050505);
 const WHITE = new THREE.Color(0xffffff);
 
 const MAX_ARCS = 25;
 const CARD_ROUTES = 5;
-const MAX_DOTS = 3000;
 const MINUTES_PER_SECOND = 2;
-const DOT_HEIGHT = 1.5;
-const CASH_HEIGHT = 3;
-// Longest walk a dot can take, so playback runs until the last trade lands.
-const SETTLE_MINUTES = 12;
+const VEHICLE_Y = 0.3;
+// Pavement and plaza tops sit at y = 0, where buildings start; the streets are this far below.
+const CURB = 0.5;
+const VEHICLE_HEIGHT = 0.5;
+const STACK_STEP = 0.55;
+// A building is this many world units tall per square root of one height unit of dollars.
+const HEIGHT_PER_ROOT = 20;
+const SYNTHETIC_HEIGHT_UNIT = 1e6;
+const FLOOR_HEIGHT = 1.6;
+const BAY_WIDTH = 1.5;
+
 
 const $ = id => document.getElementById(id);
 
@@ -70,11 +77,10 @@ function netFlowHtml(netFlow) {
 // ── Scene ──
 const container = $('canvas-container');
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0F172A);
-scene.fog = new THREE.FogExp2(0x0F172A, 0.0005);
+scene.fog = new THREE.FogExp2(0x000000, 0.0007);
 
-const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.5, 3000);
-camera.position.set(0, 500, 500);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 4000);
+camera.position.set(0, 300, 380);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -88,44 +94,42 @@ const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.minDistance = 30;
-controls.maxDistance = 1500;
+controls.maxDistance = 900;
 controls.maxPolarAngle = Math.PI / 2.1;
 
-const ambientLight = new THREE.AmbientLight(0x0F1729, 1.2);
-scene.add(ambientLight);
+const skyLight = new THREE.HemisphereLight(0xffffff, 0x20242C, 1);
+scene.add(skyLight);
 
-const dirLight = new THREE.DirectionalLight(0xE2E8F0, 1.5);
-dirLight.position.set(80, 150, 60);
-dirLight.castShadow = true;
-dirLight.shadow.mapSize.set(4096, 4096);
-Object.assign(dirLight.shadow.camera, { left: -700, right: 700, top: 700, bottom: -700 });
-scene.add(dirLight);
+const sun = new THREE.DirectionalLight(0xffffff, 1);
+sun.position.set(140, 220, 90);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -220, right: 220, top: 220, bottom: -220, far: 700 });
+scene.add(sun);
 
-const fillLight = new THREE.DirectionalLight(0x5EEAD4, 0.4);
-fillLight.position.set(-60, 80, -40);
-scene.add(fillLight);
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(3000, 24, 12),
+  new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })
+);
+scene.add(sky);
 
-const glowLights = Array.from({ length: 6 }, (_, i) => {
-  const theta = (i * Math.PI * 2) / 6;
-  const light = new THREE.PointLight(i % 2 ? 0x0D9488 : 0x10B981, 0.5, 500);
-  light.position.set(200 * Math.sin(theta), 150, -200 * Math.cos(theta));
-  scene.add(light);
-  return light;
-});
-const glowCenter = new THREE.PointLight(0x34D399, 0.3, 400);
-glowCenter.position.set(0, 150, 0);
-scene.add(glowCenter);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), new THREE.MeshStandardMaterial({ color: 0x23262D, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -CURB;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Shared with the facade shader, so the theme can turn the windows up at night.
+const windowGlow = { value: 1 };
 
 const SCENE_THEMES = {
   dark: {
-    background: 0x0F172A, fogDensity: 0.0005, ambientColor: 0x0F1729, ambientIntensity: 1.2,
-    dirLightIntensity: 1.5, fillLightIntensity: 0.4, glowIntensity: 0.5, glowCenterIntensity: 0.3,
-    multipliers: { plate: 0.06, border: 0.7 },
+    zenith: 0x060B1A, horizon: 0x2B3558, ground: 0x23262D, fogDensity: 0.0007, windowGlow: 0.9,
+    skyColor: 0x8FA3D9, skyIntensity: 0.9, sunColor: 0xB7C4FF, sunIntensity: 0.7,
   },
   light: {
-    background: 0xDFE3E8, fogDensity: 0.0003, ambientColor: 0xFFFFFF, ambientIntensity: 2.0,
-    dirLightIntensity: 2.0, fillLightIntensity: 0.6, glowIntensity: 0.2, glowCenterIntensity: 0.1,
-    multipliers: { plate: 0.15, border: 0.9 },
+    zenith: 0x4F8FD6, horizon: 0xDCE6F2, ground: 0x6F757F, fogDensity: 0.0006, windowGlow: 0.12,
+    skyColor: 0xFFFFFF, skyIntensity: 1.6, sunColor: 0xFFF2DC, sunIntensity: 2.2,
   },
 };
 
@@ -133,30 +137,38 @@ function currentTheme() {
   return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
 }
 
+function paintSky(horizon, zenith) {
+  const position = sky.geometry.attributes.position;
+  const colors = new Float32Array(position.count * 3);
+  const color = new THREE.Color();
+  for (let i = 0; i < position.count; i++) {
+    color.copy(horizon).lerp(zenith, THREE.MathUtils.clamp(position.getY(i) / 1200, 0, 1)).toArray(colors, i * 3);
+  }
+  sky.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+// The dark theme is the city at night and the light theme is the city by day.
 function applySceneTheme() {
   const t = SCENE_THEMES[currentTheme()];
-  scene.background.set(t.background);
-  scene.fog.color.set(t.background);
+  const horizon = new THREE.Color(t.horizon);
+  paintSky(horizon, new THREE.Color(t.zenith));
+  scene.fog.color.copy(horizon);
   scene.fog.density = t.fogDensity;
-  ambientLight.color.set(t.ambientColor);
-  ambientLight.intensity = t.ambientIntensity;
-  dirLight.intensity = t.dirLightIntensity;
-  fillLight.intensity = t.fillLightIntensity;
-  glowLights.forEach(light => { light.intensity = t.glowIntensity; });
-  glowCenter.intensity = t.glowCenterIntensity;
-  groundMeshes.forEach(mesh => {
-    mesh.material.color.set(COLORS[mesh.userData.district]).multiplyScalar(t.multipliers[mesh.userData.role]);
-  });
+  ground.material.color.set(t.ground);
+  skyLight.color.set(t.skyColor);
+  skyLight.intensity = t.skyIntensity;
+  sun.color.set(t.sunColor);
+  sun.intensity = t.sunIntensity;
+  windowGlow.value = t.windowGlow;
   $('theme-toggle').innerHTML = currentTheme() === 'dark' ? '&#x1F319;' : '&#x2600;&#xFE0F;';
 }
 
 // ── State ──
 let city = null;
 let agg = null;
-let layout = {};
-let parkingLots = {};
+let cityLayout = { lots: {}, blocks: [] };
 let positions = {};
-let cityRadius = 400;
+let heightUnit = SYNTHETIC_HEIGHT_UNIT;
 let usingCustomData = false;
 
 let filterState = { ticker: '', crossOnly: false, minTrades: 0, neighborhood: '' };
@@ -164,14 +176,12 @@ let filtered = { passingRoutes: new Set(), visibleBuildings: new Set() };
 let selectedKey = null;
 let hoveredKey = null;
 let pinnedTooltip = false;
-let nightMode = false;
 
 let sceneObjects = [];
-let groundMeshes = [];
 let neighborhoodLabels = [];
-let districtLabels = {};
-let buildingInstanceData = {};
+let buildings = { mesh: null, instances: [] };
 let arcMeshes = [];
+
 
 let timelineStart = MARKET_OPEN;
 let timelineEnd = MARKET_CLOSE;
@@ -182,8 +192,6 @@ let playbackPaused = window.matchMedia('(prefers-reduced-motion: reduce)').match
 let dotMesh = null;
 let dotMedianAmount = 1;
 let activeDots = [];
-let dotBySlot = [];
-let freeSlots = [];
 let tradeCursor = 0;
 
 const raycaster = new THREE.Raycaster();
@@ -191,7 +199,6 @@ const pointer = new THREE.Vector2();
 let pointerMoved = false;
 const tooltipEl = $('tooltip');
 const cardEl = $('detail-card');
-
 // ── Scene construction ──
 function track(object) {
   scene.add(object);
@@ -199,23 +206,16 @@ function track(object) {
   return object;
 }
 
-function disposeMaterial(material) {
-  for (const key of ['map', 'emissiveMap']) if (material[key]) material[key].dispose();
-  material.dispose();
-}
-
 function clearScene() {
   clearArcs();
   for (const object of sceneObjects) {
     scene.remove(object);
-    if (object.geometry) object.geometry.dispose();
-    if (object.material) disposeMaterial(object.material);
+    object.geometry?.dispose();
+    object.material.map?.dispose();
+    object.material.dispose();
   }
   sceneObjects = [];
-  groundMeshes = [];
   neighborhoodLabels = [];
-  districtLabels = {};
-  buildingInstanceData = {};
   dotMesh = null;
 }
 
@@ -235,255 +235,163 @@ function textSprite(text, { width, height, font, alpha = 0.9 }) {
   return track(new THREE.Sprite(material));
 }
 
-function createDistrictPlate(name, district) {
-  const theme = SCENE_THEMES[currentTheme()];
-  const shape = new THREE.Shape(district.polygon.map(p => new THREE.Vector2(p.x, -p.z)));
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.6, bevelEnabled: true, bevelThickness: 0.2, bevelSize: 0.8, bevelSegments: 2 });
-  geometry.rotateX(-Math.PI / 2);
-  const plate = track(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-    color: new THREE.Color(COLORS[name]).multiplyScalar(theme.multipliers.plate),
-    roughness: 0.9, metalness: 0.05, transparent: true, opacity: 0.5,
-  })));
-  plate.receiveShadow = true;
-  plate.userData = { district: name, role: 'plate' };
-
-  const outline = district.polygon.map(p => new THREE.Vector3(p.x, 0.15, p.z));
-  outline.push(outline[0].clone());
-  const border = track(new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints(outline),
-    new THREE.LineBasicMaterial({ color: new THREE.Color(COLORS[name]).multiplyScalar(theme.multipliers.border), transparent: true, opacity: 0.8 })
-  ));
-  border.userData = { district: name, role: 'border' };
-  groundMeshes.push(plate, border);
-
-  const label = textSprite(name.toUpperCase(), { width: 512, height: 80, font: 'bold 42px Inter, system-ui, sans-serif' });
-  label.position.set(district.center.x, 25, district.center.z);
-  label.scale.set(70, 8.75, 1);
-  districtLabels[name] = label;
-}
-
-function createParkingLot(name, lot) {
-  const plate = track(new THREE.Mesh(
-    new THREE.PlaneGeometry(lot.size, lot.size),
-    new THREE.MeshLambertMaterial({ color: new THREE.Color(COLORS[name]).multiplyScalar(0.12), transparent: true, opacity: 0.8 })
-  ));
-  plate.rotation.x = -Math.PI / 2;
-  plate.position.set(lot.x, 0.82, lot.z);
-  plate.receiveShadow = true;
-
-  const marker = textSprite('P', { width: 64, height: 64, font: 'bold 40px Inter, system-ui, sans-serif', alpha: 0.6 });
-  marker.position.set(lot.x, 4, lot.z);
-  marker.scale.set(4, 4, 1);
-}
-
-function createWindowTextures(rng) {
-  const size = 128, cols = 6, rows = 16, marginX = 4, marginY = 3, gapX = 4, gapY = 3;
-  const winW = (size - marginX * 2 - gapX * (cols - 1)) / cols;
-  const winH = (size - marginY * 2 - gapY * (rows - 1)) / rows;
-
-  const colorCanvas = document.createElement('canvas');
-  const emitCanvas = document.createElement('canvas');
-  colorCanvas.width = colorCanvas.height = emitCanvas.width = emitCanvas.height = size;
-  const colorCtx = colorCanvas.getContext('2d');
-  const emitCtx = emitCanvas.getContext('2d');
-  colorCtx.fillStyle = 'rgb(150, 155, 165)';
-  colorCtx.fillRect(0, 0, size, size);
-  emitCtx.fillStyle = 'rgb(0, 0, 0)';
-  emitCtx.fillRect(0, 0, size, size);
-
-  for (let r = 0; r < rows; r++) {
-    const floorDark = rng() < 0.08;
-    for (let c = 0; c < cols; c++) {
-      const lit = !floorDark && rng() > 0.22;
-      const x = marginX + c * (winW + gapX), y = marginY + r * (winH + gapY);
-      colorCtx.fillStyle = lit ? 'rgb(200, 200, 195)' : 'rgb(100, 105, 115)';
-      colorCtx.fillRect(x, y, winW, winH);
-      if (!lit) continue;
-      const warmth = rng(), brightness = 0.7 + rng() * 0.3;
-      emitCtx.fillStyle = `rgb(${Math.round(255 * brightness)}, ${Math.round((210 + warmth * 40) * brightness)}, ${Math.round((120 + (1 - warmth) * 60) * brightness)})`;
-      emitCtx.fillRect(x, y, winW, winH);
-    }
-  }
-  return { colorMap: new THREE.CanvasTexture(colorCanvas), emissiveMap: new THREE.CanvasTexture(emitCanvas) };
-}
-
-// Windows glow only above each building's cutoff height, so trading that is
-// concentrated in a few accounts reads as dark lower floors.
-function makeWindowMaterial(textures) {
-  const material = new THREE.MeshPhongMaterial({
-    map: textures.colorMap.clone(),
-    emissiveMap: textures.emissiveMap.clone(),
-    shininess: 30,
-  });
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'attribute float aLitCutoff;\nvarying float vLitCutoff;\nvarying float vBuildingV;\nvoid main() {')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLitCutoff = aLitCutoff;\nvBuildingV = uv.y;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'varying float vLitCutoff;\nvarying float vBuildingV;\nvoid main() {')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= smoothstep(vLitCutoff - 0.05, vLitCutoff + 0.05, vBuildingV);');
-  };
-  applyNightMode(material);
-  return material;
-}
-
-function applyNightMode(material) {
-  material.emissive.setRGB(1.0, nightMode ? 0.92 : 0.95, nightMode ? 0.7 : 0.85);
-  material.emissiveIntensity = nightMode ? 1.8 : 0.35;
-  material.color.setScalar(nightMode ? 0.55 : 0.75);
-}
-
-function neighborhoodColors() {
-  const byDistrict = {};
-  for (const p of Object.values(positions)) (byDistrict[p.district] ||= new Set()).add(p.neighborhood);
-  const colors = {};
-  for (const [district, names] of Object.entries(byDistrict)) {
-    const sorted = [...names].sort();
-    const base = {};
-    new THREE.Color(COLORS[district]).getHSL(base);
-    sorted.forEach((name, idx) => {
-      const t = sorted.length > 1 ? idx / (sorted.length - 1) - 0.5 : 0;
-      const hue = ((base.h + t * 0.22) % 1 + 1) % 1;
-      const saturation = Math.max(0.4, Math.min(1.0, base.s + t * 0.4));
-      colors[`${district}|${name}`] = new THREE.Color().setHSL(hue, saturation, 0.5 + t * 0.165);
-    });
-  }
-  return colors;
-}
-
-function roofColor(p) {
-  const share = p.netFlow / p.volume;
-  if (share > 0.1) return new THREE.Color(ROOF_COLORS.in);
-  if (share < -0.1) return new THREE.Color(ROOF_COLORS.out);
-  return new THREE.Color(ROOF_COLORS.flat);
-}
-
 function matrixFor(x, y, z, sx, sy, sz) {
   return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz));
 }
 
 const HIDDEN_MATRIX = matrixFor(0, -1000, 0, 0, 0, 0);
 
-function createDistrictMeshes(district, count, textures) {
-  let geometry, material, roofMesh = null;
-  if (district === CENTER_DISTRICT) {
-    geometry = new THREE.BoxGeometry(1, 1, 1);
-    material = new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: COLORS.Cash, emissiveIntensity: 0.1, shininess: 10 });
-  } else {
-    geometry = new THREE.BoxGeometry(1, 1, 1);
-    for (let i = 8; i < 12; i++) geometry.attributes.uv.setXY(i, 0, 0);
-    geometry.setAttribute('aLitCutoff', new THREE.InstancedBufferAttribute(new Float32Array(count), 1));
-    material = makeWindowMaterial(textures);
-    roofMesh = track(new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhongMaterial({ color: 0xffffff }), count));
-    roofMesh.castShadow = true;
-  }
-  const mesh = track(new THREE.InstancedMesh(geometry, material, count));
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.userData = { type: 'buildings', district };
-  return { mesh, roofMesh };
+// The asphalt ground shows through as the streets between the block slabs.
+function createGround() {
+  const blocks = cityLayout.blocks.filter(block => block.district);
+  const slabs = track(new THREE.InstancedMesh(
+    new THREE.BoxGeometry(BLOCK + 2, CURB, BLOCK + 2), new THREE.MeshStandardMaterial({ roughness: 0.95 }), blocks.length));
+  slabs.receiveShadow = true;
+  blocks.forEach((block, i) => {
+    slabs.setMatrixAt(i, matrixFor(block.x, -CURB / 2, block.z, 1, 1, 1));
+    slabs.setColorAt(i, PAVEMENT_COLOR.clone().lerp(new THREE.Color(COLORS[block.district]), 0.22));
+  });
+
+  const plaza = track(new THREE.Mesh(
+    new THREE.BoxGeometry(PLAZA_HALF * 2, CURB, PLAZA_HALF * 2), new THREE.MeshStandardMaterial({ color: 0x5B6170, roughness: 0.9 })));
+  plaza.position.y = -CURB / 2;
+  plaza.receiveShadow = true;
 }
 
-function createBuildingInstance(p, color, index, { mesh, roofMesh }) {
-  const instance = {
-    key: p.key, district: p.district, index, color, hidden: false,
-    matrix: matrixFor(p.x, p.height / 2, p.z, p.width, p.height, p.depth),
+// Windows are drawn in the shader at a fixed floor height and bay width, so a
+// taller building has more floors instead of taller windows. The share of
+// windows lit is how evenly trading is spread across accounts (1 - Gini), so a
+// building a few accounts dominate has few lit windows. How brightly they
+// shine is net flow.
+function makeFacadeMaterial() {
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.1 });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uWindowGlow = windowGlow;
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'attribute float aHeight;\nattribute vec2 aLit;\nvarying vec3 vWindow;\nvarying float vSeed;\nvarying vec2 vLit;\nvoid main() {')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vWindow = vec3(
+          uv.x * floor(${(FOOTPRINT / BAY_WIDTH).toFixed(1)}),
+          uv.y * max(1.0, floor(aHeight / ${FLOOR_HEIGHT.toFixed(1)})),
+          1.0 - abs(normal.y));
+        vSeed = aHeight * 13.7 + normal.x * 3.1 + normal.z * 5.3;
+        vLit = aLit;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform float uWindowGlow;\nvarying vec3 vWindow;\nvarying float vSeed;\nvarying vec2 vLit;\nvoid main() {')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 pane = fract(vWindow.xy);
+        // Far away, where a window is smaller than a pixel, fade to the average so the facade does not shimmer.
+        float sharp = clamp(1.5 - 2.0 * max(fwidth(vWindow.x), fwidth(vWindow.y)), 0.0, 1.0);
+        float glass = vWindow.z * mix(0.33, step(0.2, pane.x) * step(pane.x, 0.8) * step(0.3, pane.y) * step(pane.y, 0.85), sharp);
+        float lit = mix(vLit.x, step(fract(sin(dot(floor(vWindow.xy) + vSeed, vec2(12.9898, 78.233))) * 43758.5453), vLit.x), sharp);
+        // A dimmed building switches its lights off too.
+        float glow = glass * lit * vLit.y * uWindowGlow * clamp(dot(diffuseColor.rgb, vec3(4.0)), 0.0, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.07, 0.1), glass * 0.8);`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += glow * vec3(1.0, 0.72, 0.38);');
   };
-  if (roofMesh) {
-    instance.roofMatrix = matrixFor(p.x, p.height + 0.75, p.z, p.width * 0.6, 1.5, p.depth * 0.6);
-    instance.roofColor = roofColor(p);
-    mesh.geometry.attributes.aLitCutoff.setX(index, p.litCutoff);
-  }
-  const text = p.ticker.length > 15 ? p.ticker.slice(0, 15) + '...' : p.ticker;
-  instance.label = textSprite(text, { width: 256, height: 48, font: 'bold 28px JetBrains Mono, monospace', alpha: 0.85 });
-  instance.label.position.set(p.x, p.height + 4, p.z);
-  instance.label.scale.set(24, 4.4, 1);
-  instance.label.visible = false;
-  return instance;
+  return material;
+}
+
+// From nearly dark when all the money left to almost twice normal when it all came in.
+function windowBrightness(p) {
+  return 0.15 + 0.85 * (1 + p.netFlow / p.volume);
 }
 
 function createBuildings() {
-  const colors = neighborhoodColors();
-  const textures = createWindowTextures(createPRNG(city.seed ?? 1));
-  const byDistrict = {};
-  for (const p of Object.values(positions)) (byDistrict[p.district] ||= []).push(p);
+  const members = Object.values(positions);
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  box.setAttribute('aHeight', new THREE.InstancedBufferAttribute(new Float32Array(members.map(p => p.height)), 1));
+  box.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(members.flatMap(p => [1 - p.gini, windowBrightness(p)])), 2));
+  const mesh = track(new THREE.InstancedMesh(box, makeFacadeMaterial(), members.length));
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
 
-  for (const [district, members] of Object.entries(byDistrict)) {
-    const meshes = createDistrictMeshes(district, members.length, textures);
-    const instances = members.map((p, index) => {
-      const color = district === CENTER_DISTRICT ? new THREE.Color(COLORS.Cash) : colors[`${district}|${p.neighborhood}`];
-      return createBuildingInstance(p, color, index, meshes);
-    });
-    buildingInstanceData[district] = { ...meshes, instances };
-  }
-  textures.colorMap.dispose();
-  textures.emissiveMap.dispose();
+  const instances = members.map((p, index) => {
+    const text = p.ticker.length > 15 ? p.ticker.slice(0, 15) + '...' : p.ticker;
+    const label = textSprite(text, { width: 256, height: 48, font: 'bold 28px JetBrains Mono, monospace', alpha: 0.85 });
+    label.position.set(p.x, p.height + 4, p.z);
+    label.scale.set(24, 4.4, 1);
+    label.visible = false;
+    return {
+      key: p.key, index, label, hidden: false,
+      color: FACADE_COLOR.clone().lerp(new THREE.Color(COLORS[p.district]), 0.3),
+      matrix: matrixFor(p.x, p.height / 2, p.z, FOOTPRINT, p.height, FOOTPRINT),
+    };
+  });
+  buildings = { mesh, instances };
 }
 
-function createNeighborhoodLabels() {
-  const clusters = {};
-  const tallest = {};
-  for (const p of Object.values(positions)) {
-    const cluster = (clusters[`${p.district}|${p.neighborhood}`] ||= { district: p.district, name: p.neighborhood, sumX: 0, sumZ: 0, count: 0 });
-    cluster.sumX += p.x;
-    cluster.sumZ += p.z;
-    cluster.count++;
-    tallest[p.district] = Math.max(tallest[p.district] || 0, p.height);
+function centroids(nameOf) {
+  const areas = {};
+  for (const block of cityLayout.blocks) {
+    if (!block.district) continue;
+    const area = (areas[nameOf(block)] ||= { district: block.district, name: block.neighborhood, x: 0, z: 0, count: 0 });
+    area.x += block.x;
+    area.z += block.z;
+    area.count++;
   }
-  for (const cluster of Object.values(clusters)) {
-    if (cluster.district === CENTER_DISTRICT) continue;
-    const label = textSprite(cluster.name, { width: 512, height: 64, font: 'bold 28px Inter, system-ui, sans-serif', alpha: 0.85 });
-    const scale = 40 + Math.min(cluster.count * 1.5, 30);
-    label.position.set(cluster.sumX / cluster.count, tallest[cluster.district] + 8, cluster.sumZ / cluster.count);
-    label.scale.set(scale, scale / 8, 1);
+  for (const area of Object.values(areas)) {
+    area.x /= area.count;
+    area.z /= area.count;
+  }
+  return areas;
+}
+
+function createLabels() {
+  const tallest = {};
+  for (const p of Object.values(positions)) tallest[p.district] = Math.max(tallest[p.district] || 0, p.height);
+
+  const districts = { ...centroids(block => block.district), [CENTER_DISTRICT]: { x: 0, z: 0 } };
+  for (const [name, area] of Object.entries(districts)) {
+    const label = textSprite(name.toUpperCase(), { width: 512, height: 80, font: 'bold 42px Inter, system-ui, sans-serif' });
+    label.position.set(area.x, (tallest[name] || 0) + 12, area.z);
+    label.scale.set(40, 6.25, 1);
+  }
+  for (const area of Object.values(centroids(block => `${block.district}|${block.neighborhood}`))) {
+    const label = textSprite(area.name, { width: 512, height: 64, font: 'bold 28px Inter, system-ui, sans-serif', alpha: 0.85 });
+    label.position.set(area.x, (tallest[area.district] || 0) + 8, area.z);
+    label.scale.set(28, 3.5, 1);
     neighborhoodLabels.push(label);
   }
-  for (const [name, label] of Object.entries(districtLabels)) label.position.y = (tallest[name] || 0) + 33;
 }
 
+// Every trade has its own instance, so none is ever left out for lack of room.
+// The unlit material keeps district colors true at night; shading the sides
+// gives each vehicle, and each slab in a stack, a visible edge.
 function createDotMesh() {
-  dotMesh = track(new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_DOTS));
+  const material = new THREE.MeshBasicMaterial();
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'varying float vShade;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvShade = 0.55 + 0.45 * normal.y;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'varying float vShade;\nvoid main() {')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vShade;');
+  };
+  dotMesh = track(new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, VEHICLE_HEIGHT, 1.8), material, city.trades.length));
   dotMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   dotMesh.frustumCulled = false;
-  // Dots move every frame, so raycasting uses one fixed sphere covering the city.
+  // Vehicles move every frame, so raycasting uses one fixed sphere covering the city.
   dotMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10000);
-  dotMesh.userData = { type: 'dots' };
-  for (let i = 0; i < MAX_DOTS; i++) {
+  for (let i = 0; i < city.trades.length; i++) {
     dotMesh.setMatrixAt(i, HIDDEN_MATRIX);
     dotMesh.setColorAt(i, WHITE);
   }
 }
 
 // ── City build ──
-function sizeBuildings(placed) {
-  const buildings = Object.values(agg.buildings);
-  const logVolumes = buildings.map(b => Math.log10(b.volume + 1));
-  const minLog = Math.min(...logVolumes), logSpan = Math.max(...logVolumes) - minLog || 1;
-
+// Height is the square root of dollars traded on one fixed scale, so a building
+// keeps its height when filters or playback change. Custom data has no known
+// dollar range, so its tallest building is set to the height $16M has here,
+// which keeps any file inside the camera's reach.
+function sizeBuildings() {
+  const traded = Object.values(agg.buildings);
+  heightUnit = usingCustomData ? Math.max(...traded.map(b => b.volume)) / 16 : SYNTHETIC_HEIGHT_UNIT;
   const sized = {};
-  for (const [key, spot] of Object.entries(placed)) {
-    const b = agg.buildings[key];
-    const isCash = b.district === CENTER_DISTRICT;
-    const relative = (Math.log10(b.volume + 1) - minLog) / logSpan;
-    const footprint = isCash ? 35 : 5 + relative * 2;
-    sized[key] = {
-      ...b, ...spot,
-      height: isCash ? CASH_HEIGHT : 3 + relative * 52,
-      width: footprint, depth: footprint,
-      litCutoff: b.gini * 0.85,
-    };
+  for (const b of traded) {
+    sized[b.key] = { ...b, ...cityLayout.lots[b.key], height: HEIGHT_PER_ROOT * Math.sqrt(b.volume / heightUnit) };
   }
   return sized;
-}
-
-function cashByDistrict() {
-  const totals = {};
-  for (const trade of city.trades) {
-    if (trade.minutesInCash <= 0) continue;
-    const district = city.securities[trade.fromKey].district;
-    totals[district] = (totals[district] || 0) + trade.amount;
-  }
-  return totals;
 }
 
 function sum(values) {
@@ -499,18 +407,12 @@ function buildCity(nextCity) {
   city = nextCity;
   clearScene();
   agg = aggregate(city.trades, city.securities);
+  cityLayout = computeCityLayout(city.securities);
+  positions = sizeBuildings();
 
-  const counts = {};
-  for (const b of Object.values(agg.buildings)) counts[b.district] = (counts[b.district] || 0) + 1;
-  layout = computeDistrictLayout(counts);
-  parkingLots = computeParkingLots(layout, cashByDistrict());
-  positions = sizeBuildings(placeBuildings(agg.buildings, layout, parkingLots));
-  cityRadius = Math.max(...Object.values(layout).map(d => Math.hypot(d.center.x, d.center.z) + d.radius));
-
-  for (const [name, district] of Object.entries(layout)) createDistrictPlate(name, district);
-  for (const [name, lot] of Object.entries(parkingLots)) createParkingLot(name, lot);
+  createGround();
   createBuildings();
-  createNeighborhoodLabels();
+  createLabels();
   createDotMesh();
 
   dotMedianAmount = median(city.trades.map(t => t.amount));
@@ -518,6 +420,7 @@ function buildCity(nextCity) {
 
   updateHeader();
   updateStats();
+  updateLegend();
   populateNeighborhoods();
   configureMinTradesSlider();
   playbackMinute = timelineStart;
@@ -526,10 +429,11 @@ function buildCity(nextCity) {
   cameraPreset(8);
 }
 
+
 function setTimelineBounds() {
-  const landed = city.trades.map(t => t.minute + t.minutesInCash);
+  const landed = city.trades.map(t => t.minute + tripTiming(t.minutesInCash, 0).duration);
   timelineStart = landed.length ? Math.floor(city.trades[0].minute) : MARKET_OPEN;
-  timelineEnd = landed.length ? Math.ceil(Math.max(...landed)) + SETTLE_MINUTES : MARKET_CLOSE;
+  timelineEnd = landed.length ? Math.ceil(Math.max(...landed)) : MARKET_CLOSE;
 }
 
 function updateHeader() {
@@ -538,20 +442,28 @@ function updateHeader() {
   $('toolbar-date').textContent = date ? date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }).toUpperCase() : 'CUSTOM DATA';
   $('stat-date').textContent = long || '-';
   document.title = long ? `Capital Flow Cityscape — ${long}` : 'Capital Flow Cityscape';
-  const scenario = SCENARIOS[city.scenario];
-  $('title-subtitle').textContent = usingCustomData
-    ? 'Custom data from data/trades.json'
-    : `Synthetic trades · seed ${city.seed} · ${scenario.label}: ${scenario.blurb}`;
 }
 
 function updateStats() {
-  const placed = Object.keys(positions).length, total = Object.keys(agg.buildings).length;
-  $('stat-securities').textContent = placed === total ? total.toLocaleString() : `${placed} of ${total} shown`;
+  $('stat-securities').textContent = Object.keys(positions).length.toLocaleString();
   $('stat-trades').textContent = agg.totals.trades.toLocaleString();
   $('stat-accounts').textContent = agg.totals.accounts.toLocaleString();
   $('stat-volume').textContent = formatCurrency(agg.totals.volume);
   $('stat-cross').textContent = agg.totals.crossDistrictPct.toFixed(1) + '%';
   $('stat-cash').textContent = formatDuration(agg.totals.avgMinutesInCash);
+}
+
+function updateLegend() {
+  const netFlow = {};
+  for (const p of Object.values(positions)) netFlow[p.district] = (netFlow[p.district] || 0) + p.netFlow;
+  document.querySelectorAll('.legend-flow').forEach(el => {
+    el.innerHTML = el.dataset.district in netFlow ? netFlowHtml(netFlow[el.dataset.district]) : '';
+  });
+
+  // Bars are drawn to the same square-root scale as the buildings, at half a pixel per world unit.
+  $('height-key-scope').textContent = usingCustomData ? ', relative to this file\'s largest building' : '';
+  $('height-key').innerHTML = [0.1, 1, 10].map(multiple =>
+    `<div><div class="height-key-bar" style="height:${HEIGHT_PER_ROOT * Math.sqrt(multiple) / 2}px"></div>${formatCurrency(heightUnit * multiple)}</div>`).join('');
 }
 
 function populateNeighborhoods() {
@@ -618,7 +530,7 @@ function select(key) {
   refreshExploration();
 }
 
-function instanceColor(instance, emphasized, partners) {
+function instanceColor(instance, { emphasized, partners }) {
   if (emphasized.has(instance.key) || instance.key === hoveredKey) return instance.color.clone().lerp(WHITE, 0.35);
   if (selectedKey && !partners.has(instance.key)) return DIM_COLOR;
   return instance.color;
@@ -627,42 +539,40 @@ function instanceColor(instance, emphasized, partners) {
 function emphasisSets() {
   const emphasized = new Set();
   const partners = new Set();
+  const labeled = new Set();
   if (selectedKey) {
+    // Every building the selection traded with stays lit, so the link shows from
+    // either end; only the ones with an arc are named, to keep the labels readable.
+    const routes = visibleRoutes(selectedKey);
     emphasized.add(selectedKey);
-    visibleRoutes(selectedKey).slice(0, MAX_ARCS).forEach(({ otherKey }) => partners.add(otherKey));
+    routes.forEach(({ otherKey }) => partners.add(otherKey));
+    routes.slice(0, MAX_ARCS).forEach(({ otherKey }) => labeled.add(otherKey));
   } else if (filterState.neighborhood) {
     for (const key of Object.keys(positions)) if (key.startsWith(filterState.neighborhood + '|')) emphasized.add(key);
   }
-  return { emphasized, partners };
+  return { emphasized, partners, labeled };
 }
 
-function paintInstance(instance, { mesh, roofMesh }, { emphasized, partners }) {
-  const related = emphasized.has(instance.key) || partners.has(instance.key);
+function paintInstance(instance, sets) {
   instance.hidden = !filtered.visibleBuildings.has(instance.key);
-  mesh.setMatrixAt(instance.index, instance.hidden ? HIDDEN_MATRIX : instance.matrix);
-  mesh.setColorAt(instance.index, instanceColor(instance, emphasized, partners));
-  instance.label.visible = !instance.hidden && related;
-  if (!roofMesh) return;
-  roofMesh.setMatrixAt(instance.index, instance.hidden ? HIDDEN_MATRIX : instance.roofMatrix);
-  roofMesh.setColorAt(instance.index, selectedKey && !related ? DIM_COLOR : instance.roofColor);
+  buildings.mesh.setMatrixAt(instance.index, instance.hidden ? HIDDEN_MATRIX : instance.matrix);
+  buildings.mesh.setColorAt(instance.index, instanceColor(instance, sets));
+  instance.label.visible = !instance.hidden && (sets.emphasized.has(instance.key) || sets.labeled.has(instance.key));
 }
 
 // Every building's visibility, color and label derive from the current state here.
 function refreshExploration() {
   const sets = emphasisSets();
-  for (const districtData of Object.values(buildingInstanceData)) {
-    districtData.instances.forEach(instance => paintInstance(instance, districtData, sets));
-    for (const mesh of [districtData.mesh, districtData.roofMesh].filter(Boolean)) {
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor.needsUpdate = true;
-    }
-  }
-  const showAreaLabels = !selectedKey && !filterState.neighborhood;
-  neighborhoodLabels.forEach(label => { label.visible = showAreaLabels; });
-
+  buildings.instances.forEach(instance => paintInstance(instance, sets));
+  buildings.mesh.instanceMatrix.needsUpdate = true;
+  buildings.mesh.instanceColor.needsUpdate = true;
+  const showNeighborhoods = !selectedKey && !filterState.neighborhood;
+  neighborhoodLabels.forEach(label => { label.visible = showNeighborhoods; });
   showArcs(selectedKey || hoveredKey);
   renderCard();
 }
+
+
 
 // ── Arcs ──
 function clearArcs() {
@@ -728,7 +638,8 @@ function hideTooltip() {
 
 function buildingTooltip(p) {
   return `<h4>${esc(p.label)}</h4>`
-    + row('Where', `${esc(p.neighborhood)} · ${esc(p.district)}`)
+    + row('District', esc(p.district))
+    + row('Neighborhood', esc(p.neighborhood))
     + row('Traded', formatCurrency(p.volume))
     + row('Net flow', netFlowHtml(p.netFlow))
     + `<div class="tip-hint">Click for routes and details</div>`;
@@ -762,7 +673,9 @@ function renderCard() {
   }
   const routes = visibleRoutes(selectedKey);
   cardEl.innerHTML = `<button class="card-close" aria-label="Close details">&times;</button>`
-    + `<h4>${esc(p.label)}</h4><div class="card-sub">${esc(p.neighborhood)} · ${esc(p.district)}</div>`
+    + `<h4>${esc(p.label)}</h4>`
+    + row('District', esc(p.district))
+    + row('Neighborhood', esc(p.neighborhood))
     + row('Traded', formatCurrency(p.volume))
     + row('Net flow', netFlowHtml(p.netFlow))
     + row('Trades', p.tradeCount.toLocaleString())
@@ -779,45 +692,16 @@ cardEl.addEventListener('click', event => {
   const routeRow = event.target.closest('.route-row');
   if (!routeRow) return;
   select(routeRow.dataset.key);
-  flyToBuilding(routeRow.dataset.key);
+  frameBuildings([positions[routeRow.dataset.key]]);
 });
 
-// ── Dots: each one is a trade, positioned purely from the playback time ──
-function lotOffset(index, spread) {
-  const a = Math.sin(index * 12.9898) * 43758.5453, b = Math.sin(index * 78.233) * 12345.6789;
-  return new THREE.Vector3((a - Math.floor(a) - 0.5) * spread, 0, (b - Math.floor(b) - 0.5) * spread);
-}
-
-// Stops on the Cash platform ride above it so dots are not buried inside.
-function waypoint(spot, onPlatform) {
-  return new THREE.Vector3(spot.x, onPlatform ? CASH_HEIGHT + 2 : DOT_HEIGHT, spot.z);
-}
-
-function legTo(points, stop, corner, onPlatform = false) {
-  const last = points.at(-1);
-  if (corner && (Math.abs(last.x - stop.x) > 1 || Math.abs(last.z - stop.z) > 1)) points.push(waypoint(corner));
-  points.push(waypoint(stop, onPlatform));
-}
-
-// Money walks to its district's lot, crosses the central cash plaza when it
-// changes district, and waits at the lot or plaza for its time in cash.
-function tradePath(trade, from, to) {
-  const points = [waypoint(from, from.district === CENTER_DISTRICT)];
-  const fromLot = parkingLots[from.district], toLot = parkingLots[to.district];
-  if (trade.minutesInCash <= 0 || !fromLot || !toLot) {
-    legTo(points, to, null, to.district === CENTER_DISTRICT);
-    return { points, parkIndex: -1, spread: 0 };
-  }
-  legTo(points, fromLot, { x: fromLot.x, z: from.z });
-  let parkIndex = points.length - 1, spread = fromLot.size * 0.7;
-  if (from.district !== to.district) {
-    legTo(points, layout[CENTER_DISTRICT].center, null, true);
-    parkIndex = points.length - 1;
-    spread = 24;
-    legTo(points, toLot);
-  }
-  legTo(points, to, { x: to.x, z: points.at(-1).z });
-  return { points, parkIndex, spread };
+// ── Vehicles: each one is a trade, positioned purely from the playback time ──
+// Money that sat in cash drives to a stack in the plaza and on to what it bought.
+function tradePath(trade, index, from, to) {
+  if (trade.minutesInCash <= 0) return { route: streetRoute(from, to), parkIndex: -1 };
+  const slot = plazaSlot(index, from);
+  const inbound = streetRoute(from, slot);
+  return { route: [...inbound, ...streetRoute(slot, to).slice(1)], parkIndex: inbound.length - 1, stack: `${slot.x},${slot.z}` };
 }
 
 function makeDot(index) {
@@ -825,48 +709,37 @@ function makeDot(index) {
   const from = positions[trade.fromKey], to = positions[trade.toKey];
   if (!from || !to || !filtered.passingRoutes.has(routeKey(trade))) return null;
 
-  const { points, parkIndex, spread } = tradePath(trade, from, to);
+  const { route, parkIndex, stack } = tradePath(trade, index, from, to);
+  const points = route.map(p => new THREE.Vector3(p.x, VEHICLE_Y, p.z));
   const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
   const totalLength = sum(lengths);
   if (totalLength < 0.1) return null;
   const parks = parkIndex >= 0;
-  const travel = 3 + totalLength / 80;
-  const dwell = parks ? trade.minutesInCash : 0;
+  const { duration, travel, dwell } = tripTiming(trade.minutesInCash, totalLength);
+  const color = new THREE.Color(COLORS[from.district]);
   return {
-    trade, points, lengths, totalLength, travel, dwell,
+    index, trade, points, lengths, totalLength, travel, dwell, stack, color,
+    // Every other slab in a stack is darker, so the slabs can be counted.
+    bandColor: color.clone().multiplyScalar(0.62),
+    position: new THREE.Vector3(),
     parkAt: parks ? sum(lengths.slice(0, parkIndex)) / totalLength * travel : Infinity,
-    parkPoint: parks ? points[parkIndex].clone().add(lotOffset(index, spread)) : null,
-    end: trade.minute + travel + dwell,
-    scale: Math.max(0.5, Math.min(5, trade.amount / dotMedianAmount * 3)),
-    color: new THREE.Color(COLORS[from.district]),
+    end: trade.minute + duration,
+    // Both sides scale with the square root, so the area seen from above is proportional to dollars.
+    scale: THREE.MathUtils.clamp(Math.sqrt(trade.amount / dotMedianAmount), 0.5, 2.5),
   };
 }
 
 function activateTrade(index) {
-  if (freeSlots.length === 0) return;
   const dot = makeDot(index);
-  if (!dot || dot.end <= playbackMinute) return;
-  dot.slot = freeSlots.pop();
-  dotBySlot[dot.slot] = dot;
-  dotMesh.setColorAt(dot.slot, dot.color);
-  dotMesh.instanceColor.needsUpdate = true;
-  activeDots.push(dot);
-}
-
-function releaseDot(dot) {
-  dotMesh.setMatrixAt(dot.slot, HIDDEN_MATRIX);
-  dotBySlot[dot.slot] = null;
-  freeSlots.push(dot.slot);
+  if (dot && dot.end > playbackMinute) activeDots.push(dot);
 }
 
 // Rebuilds the in-flight set for the current time, so seeking, looping and
 // filter changes all show exactly what plain playback would have shown.
 function rebuildDots() {
   if (!dotMesh) return;
-  activeDots.forEach(releaseDot);
+  for (const dot of activeDots) dotMesh.setMatrixAt(dot.index, HIDDEN_MATRIX);
   activeDots = [];
-  dotBySlot = [];
-  freeSlots = Array.from({ length: MAX_DOTS }, (_, i) => MAX_DOTS - 1 - i);
   tradeCursor = 0;
   spawnDueTrades();
 }
@@ -877,42 +750,41 @@ function spawnDueTrades() {
   }
 }
 
-function pointAlong(dot, distance) {
-  let remaining = distance;
-  for (let i = 0; i < dot.lengths.length; i++) {
-    if (remaining <= dot.lengths[i]) {
-      return new THREE.Vector3().lerpVectors(dot.points[i], dot.points[i + 1], dot.lengths[i] ? remaining / dot.lengths[i] : 0);
-    }
-    remaining -= dot.lengths[i];
-  }
-  return dot.points.at(-1).clone();
-}
-
 const _dotScale = new THREE.Vector3();
 const _dotMatrix = new THREE.Matrix4();
-const _noRotation = new THREE.Quaternion();
+const FACING_Z = new THREE.Quaternion();
+const FACING_X = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
 
-function placeDot(dot, pulse) {
+// Waiting trades pile up in the order they were traded, so a stack's height is
+// the number of trades waiting there and no two ever share a place.
+function placeDot(dot, stackHeights) {
   const elapsed = playbackMinute - dot.trade.minute;
-  const parked = elapsed >= dot.parkAt && elapsed < dot.parkAt + dot.dwell;
-  const travelled = elapsed < dot.parkAt ? elapsed : elapsed - dot.dwell;
-  dot.position = parked ? dot.parkPoint : pointAlong(dot, travelled / dot.travel * dot.totalLength);
-  _dotScale.setScalar(dot.scale * (parked ? 0.5 + 0.2 * pulse : 0.6));
-  dotMesh.setMatrixAt(dot.slot, _dotMatrix.compose(dot.position, _noRotation, _dotScale));
+  const waiting = elapsed >= dot.parkAt && elapsed < dot.parkAt + dot.dwell;
+  const driven = elapsed < dot.parkAt ? elapsed : Math.max(dot.parkAt, elapsed - dot.dwell);
+  let remaining = driven / dot.travel * dot.totalLength, leg = 0;
+  while (leg < dot.lengths.length - 1 && remaining > dot.lengths[leg]) remaining -= dot.lengths[leg++];
+  const from = dot.points[leg], to = dot.points[leg + 1];
+  dot.position.lerpVectors(from, to, Math.min(1, remaining / (dot.lengths[leg] || 1)));
+
+  const level = waiting ? stackHeights.get(dot.stack) || 0 : 0;
+  if (waiting) stackHeights.set(dot.stack, level + 1);
+  dot.position.y += level * STACK_STEP;
+  const facing = waiting || from.x === to.x ? FACING_Z : FACING_X;
+  dotMesh.setMatrixAt(dot.index, _dotMatrix.compose(dot.position, facing, _dotScale.set(dot.scale, 1, dot.scale)));
+  const unrelated = selectedKey && dot.trade.fromKey !== selectedKey && dot.trade.toKey !== selectedKey;
+  dotMesh.setColorAt(dot.index, unrelated ? DIM_COLOR : level % 2 ? dot.bandColor : dot.color);
 }
 
 function updateDots() {
   spawnDueTrades();
-  const pulse = Math.sin(performance.now() / 1500 * Math.PI * 2);
+  const stackHeights = new Map();
   activeDots = activeDots.filter(dot => {
-    if (playbackMinute >= dot.end) {
-      releaseDot(dot);
-      return false;
-    }
-    placeDot(dot, pulse);
-    return true;
+    if (playbackMinute < dot.end) placeDot(dot, stackHeights);
+    else dotMesh.setMatrixAt(dot.index, HIDDEN_MATRIX);
+    return playbackMinute < dot.end;
   });
   dotMesh.instanceMatrix.needsUpdate = true;
+  dotMesh.instanceColor.needsUpdate = true;
 }
 
 // ── Timeline ──
@@ -955,38 +827,38 @@ function animateCamera(targetPos, targetLookAt, duration = 800) {
 }
 
 const PRESET_DISTRICTS = [...OUTER_DISTRICTS, CENTER_DISTRICT];
+const CAMERA_PITCH = 0.6;
+const LABEL_HEADROOM = 20;
+
+// Flies to where a set of buildings fills the view, from the tallest roof and
+// its label down to the streets around them, looking in from outside the city.
+function frameBuildings(members) {
+  const xs = members.map(p => p.x), zs = members.map(p => p.z);
+  const x = (Math.min(...xs) + Math.max(...xs)) / 2, z = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + BLOCK * 2;
+  const top = Math.max(...members.map(p => p.height)) + LABEL_HEADROOM;
+
+  const view = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const tall = span * Math.sin(CAMERA_PITCH) + top * Math.cos(CAMERA_PITCH);
+  // The extra 40% keeps the subject clear of the panels around the edge of the screen.
+  const distance = 1.4 * Math.max(span / camera.aspect, tall) / view;
+  const outward = Math.hypot(x, z);
+  const [dx, dz] = outward > PLAZA_HALF ? [x / outward, z / outward] : [0, 1];
+  const flat = distance * Math.cos(CAMERA_PITCH);
+  animateCamera(
+    new THREE.Vector3(x + dx * flat, top / 2 + distance * Math.sin(CAMERA_PITCH), z + dz * flat),
+    new THREE.Vector3(x, top / 2, z));
+}
 
 function cameraPreset(n) {
-  const district = layout[PRESET_DISTRICTS[n - 1]];
-  if (!district) {
-    // Tall screens see less width, so the overview pulls back to keep the city in frame.
-    const reach = cityRadius * Math.max(1, 0.9 / camera.aspect);
-    animateCamera(new THREE.Vector3(0, reach * 0.95, reach * 1.1), new THREE.Vector3());
-    return;
-  }
-  const { x, z } = district.center;
-  const outward = Math.hypot(x, z) || 1;
-  const offset = district.radius * 0.6 + 60;
-  animateCamera(
-    new THREE.Vector3(x + x / outward * offset, 200, z + (outward > 1 ? z / outward : 1) * offset),
-    new THREE.Vector3(x, 0, z)
-  );
+  const everything = Object.values(positions);
+  const members = everything.filter(p => p.district === PRESET_DISTRICTS[n - 1]);
+  frameBuildings(members.length ? members : everything);
 }
 
 function focusNeighborhood(neighborhoodKey) {
   const members = Object.values(positions).filter(p => p.key.startsWith(neighborhoodKey + '|'));
-  if (members.length === 0) return;
-  const xs = members.map(p => p.x), zs = members.map(p => p.z);
-  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2;
-  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs), 30);
-  animateCamera(new THREE.Vector3(cx, span * 1.5 + 40, cz + span / 2 + 30), new THREE.Vector3(cx, 0, cz));
-}
-
-function flyToBuilding(key) {
-  const p = positions[key];
-  const direction = camera.position.clone().sub(controls.target).setLength(260);
-  const target = new THREE.Vector3(p.x, p.height / 2, p.z);
-  animateCamera(target.clone().add(direction), target);
+  if (members.length) frameBuildings(members);
 }
 
 // ── Pointer interaction (canvas only, so panels never click through) ──
@@ -994,19 +866,14 @@ function pick(event) {
   const rect = canvas.getBoundingClientRect();
   pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
-  const targets = Object.values(buildingInstanceData).map(d => d.mesh);
-  if (dotMesh) targets.push(dotMesh);
-  for (const hit of raycaster.intersectObjects(targets, false)) {
-    if (hit.object.userData.type === 'dots') {
-      const dot = dotBySlot[hit.instanceId];
-      if (dot) return { trade: dot.trade };
-      continue;
-    }
-    const instance = buildingInstanceData[hit.object.userData.district].instances[hit.instanceId];
-    if (instance && !instance.hidden) return { key: instance.key };
+  for (const hit of raycaster.intersectObjects([buildings.mesh, dotMesh], false)) {
+    if (hit.object === dotMesh) return { trade: city.trades[hit.instanceId] };
+    const instance = buildings.instances[hit.instanceId];
+    if (!instance.hidden) return { key: instance.key };
   }
   return {};
 }
+
 
 let lastPointerEvent = null;
 let pointerDownAt = null;
@@ -1058,15 +925,8 @@ function updateHover() {
   else tooltipEl.style.display = 'none';
 }
 
-// ── Controls ──
-function toggleNightMode() {
-  nightMode = !nightMode;
-  for (const [district, { mesh }] of Object.entries(buildingInstanceData)) {
-    if (district !== CENTER_DISTRICT) applyNightMode(mesh.material);
-  }
-  $('night-mode-btn').textContent = nightMode ? 'Day' : 'Night';
-}
 
+// ── Controls ──
 function toggleTheme() {
   const next = currentTheme() === 'dark' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', next);
@@ -1083,7 +943,9 @@ function randomSeed() {
   return Math.floor(Math.random() * 1e9) + 1;
 }
 
+// The address bar always names the city on screen, so copying it shares that exact city.
 function regenerate(seed, scenario) {
+  history.replaceState(null, '', `?seed=${seed}&scenario=${scenario}`);
   buildCity(generateCity({ seed, scenario }));
 }
 
@@ -1096,12 +958,14 @@ function bindControls() {
   $('filter-clear').addEventListener('click', resetExploration);
 
   // The expanded classes only have an effect under the small-screen styles.
-  for (const panel of ['legend', 'stats']) {
-    document.querySelector(`#${panel} h3`).addEventListener('click', () => $(panel).classList.toggle(`${panel}-expanded`));
-  }
+  // One panel opens at a time, because an open panel takes the full width of a small screen.
+  const panels = ['legend', 'stats'];
+  panels.forEach((panel, i) => document.querySelector(`#${panel} h3`).addEventListener('click', () => {
+    $(panels[1 - i]).classList.remove(`${panels[1 - i]}-expanded`);
+    $(panel).classList.toggle(`${panel}-expanded`);
+  }));
 
   $('theme-toggle').addEventListener('click', toggleTheme);
-  $('night-mode-btn').addEventListener('click', toggleNightMode);
   document.querySelectorAll('[data-preset]').forEach(button =>
     button.addEventListener('click', () => cameraPreset(Number(button.dataset.preset))));
 
@@ -1117,7 +981,6 @@ function bindControls() {
 }
 
 const KEY_ACTIONS = {
-  'n': toggleNightMode,
   'f': toggleFilterPanel,
   ' ': togglePlayback,
   'ArrowRight': () => seek(playbackMinute + 5),

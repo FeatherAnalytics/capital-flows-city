@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Capital Flow Cityscape</title>
-<meta name="description" content="A 3D city where buildings are securities and moving dots are trades: a different way to see where money flows in a trading day. All trades are synthetic.">
+<meta name="description" content="A 3D city where buildings are securities and the traffic is trades: a different way to see where money flows in a trading day. All trades are synthetic.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230F172A'/%3E%3Crect x='2' y='8' width='3' height='6' fill='%23F43F5E'/%3E%3Crect x='6.5' y='3' width='3' height='11' fill='%2310B981'/%3E%3Crect x='11' y='6' width='3' height='8' fill='%233B82F6'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,21 +20,25 @@
 <div id="legend">
   <h3>Districts</h3>
   <div class="legend-body">
-  <div class="legend-item"><div class="legend-swatch" style="background:#F43F5E"></div>Stocks</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#3B82F6"></div>ETFs</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#EC4899"></div>Options</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#06B6D4"></div>Futures</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#F59E0B"></div>Bonds</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#10B981"></div>Mutual Funds</div>
-  <div class="legend-item"><div class="legend-swatch" style="background:#17633E"></div>Cash</div>
-  <div class="legend-encoding">
-    <h3>How to read it</h3>
-    <div class="legend-note"><b>Height</b> dollars traded (log scale)</div>
-    <div class="legend-note"><b>Lit floors</b> how evenly trading is spread across accounts; dark lower floors mean a few accounts did most of it</div>
-    <div class="legend-note"><b>Roof</b> net flow: <span style="color:#22C55E">green in</span>, <span style="color:#EF4444">red out</span>, dark when under 10% of dollars traded</div>
-    <div class="legend-note"><b>Dots</b> single trades, sized by amount; they wait in a lot while the money sits in cash</div>
+  <div class="district-nav"><button class="legend-item" data-preset="1"><span class="legend-swatch" style="background:#F43F5E"></span>Stocks<span class="legend-flow" data-district="Stocks"></span></button><div class="nb-dropdown" id="nb-dropdown-Stocks"></div></div>
+  <div class="district-nav"><button class="legend-item" data-preset="2"><span class="legend-swatch" style="background:#3B82F6"></span>ETFs<span class="legend-flow" data-district="ETFs"></span></button><div class="nb-dropdown" id="nb-dropdown-ETFs"></div></div>
+  <div class="district-nav"><button class="legend-item" data-preset="4"><span class="legend-swatch" style="background:#EC4899"></span>Options<span class="legend-flow" data-district="Options"></span></button><div class="nb-dropdown" id="nb-dropdown-Options"></div></div>
+  <div class="district-nav"><button class="legend-item" data-preset="6"><span class="legend-swatch" style="background:#06B6D4"></span>Futures<span class="legend-flow" data-district="Futures"></span></button><div class="nb-dropdown" id="nb-dropdown-Futures"></div></div>
+  <div class="district-nav"><button class="legend-item" data-preset="3"><span class="legend-swatch" style="background:#F59E0B"></span>Bonds<span class="legend-flow" data-district="Bonds"></span></button><div class="nb-dropdown" id="nb-dropdown-Bonds"></div></div>
+  <div class="district-nav"><button class="legend-item" data-preset="5"><span class="legend-swatch" style="background:#10B981"></span>Mutual Funds<span class="legend-flow" data-district="Mutual Funds"></span></button><div class="nb-dropdown" id="nb-dropdown-Mutual Funds"></div></div>
+  <div class="district-nav"><button class="legend-item" data-preset="7"><span class="legend-swatch" style="background:#17633E"></span>Cash<span class="legend-flow" data-district="Cash"></span></button></div>
+  <button class="pill pill--secondary pill--sm" data-preset="8">Whole city</button>
+  <details class="legend-encoding">
+    <summary>How to read it</summary>
+    <div class="legend-note"><b>Buildings</b> show the whole day. <b>Traffic</b> shows the time on the clock.</div>
+    <div class="legend-note"><b>Height</b> dollars traded, square-root scale<span id="height-key-scope"></span></div>
+    <div id="height-key"></div>
+    <div class="legend-note"><b>Lit windows</b> how many are lit: how many accounts share the trading. How bright: net flow, brightest when money came in, dimmest when it left.</div>
+    <div class="legend-note"><b>Vehicles</b> one trade each, in the color of the district it left. Bigger means more dollars. It leaves at the sale and arrives at the buy.</div>
+    <div class="legend-note"><b>Stacks in the plaza</b> trades waiting in cash, one slab per trade.</div>
     <div class="legend-note"><b>Arcs</b> <span class="route-out">money out</span>, <span class="route-in">money in</span></div>
-  </div>
+    <div class="legend-note">Drag to rotate, right-drag to pan, scroll to zoom.</div>
+  </details>
   </div>
 </div>
 
@@ -84,7 +88,7 @@
 </div>
 
 <div id="stats">
-  <h3 style="display:flex; align-items:center;"><button id="theme-toggle" title="Toggle light/dark mode" aria-label="Toggle light or dark mode">&#x1F319;</button>Flow Statistics</h3>
+  <h3 style="display:flex; align-items:center;"><button id="theme-toggle" title="Toggle light/dark mode" aria-label="Toggle light or dark mode">&#x1F319;</button>Full Day</h3>
   <div class="stats-body">
   <div class="stat-row"><span class="stat-label">Date</span><span class="stat-value" id="stat-date">-</span></div>
   <div class="stat-row"><span class="stat-label">Securities</span><span class="stat-value" id="stat-securities">-</span></div>
@@ -101,42 +105,7 @@
 
 <div id="title-bar">
   <h1 id="title-heading">Capital Flow Cityscape</h1>
-  <p id="title-subtitle">Loading...</p>
-</div>
-
-<div id="controls-hint">
-  <button class="pill pill--secondary pill--sm" id="night-mode-btn">Night</button>
-  <button class="pill pill--secondary pill--sm" data-preset="8">Overview</button>
-  <div class="district-nav">
-    <button class="pill pill--secondary pill--sm" data-preset="1">Stocks</button>
-    <div class="nb-dropdown" id="nb-dropdown-Stocks"></div>
-  </div>
-  <div class="district-nav">
-    <button class="pill pill--secondary pill--sm" data-preset="2">ETFs</button>
-    <div class="nb-dropdown" id="nb-dropdown-ETFs"></div>
-  </div>
-  <div class="district-nav">
-    <button class="pill pill--secondary pill--sm" data-preset="3">Bonds</button>
-    <div class="nb-dropdown" id="nb-dropdown-Bonds"></div>
-  </div>
-  <div class="district-nav">
-    <button class="pill pill--secondary pill--sm" data-preset="4">Options</button>
-    <div class="nb-dropdown" id="nb-dropdown-Options"></div>
-  </div>
-  <div class="district-nav">
-    <button class="pill pill--secondary pill--sm" data-preset="5">MFs</button>
-    <div class="nb-dropdown" id="nb-dropdown-Mutual Funds"></div>
-  </div>
-  <div class="district-nav">
-    <button class="pill pill--secondary pill--sm" data-preset="6">Futures</button>
-    <div class="nb-dropdown" id="nb-dropdown-Futures"></div>
-  </div>
-  <div class="district-nav">
-    <button class="pill pill--secondary pill--sm" data-preset="7">Cash</button>
-  </div>
-  <div class="controls-text">
-    Drag: rotate &middot; Right-drag: pan &middot; Scroll: zoom &middot; Click a building for details
-  </div>
+  <p id="title-subtitle"></p>
 </div>
 
 <script type="importmap">

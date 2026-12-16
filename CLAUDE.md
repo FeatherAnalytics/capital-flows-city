@@ -54,9 +54,6 @@ Fixed colors, same in both themes. They carry meaning, so do not reuse them for 
 |-------------------------|-----------|
 | Arc / route: money out  | `#FB923C` |
 | Arc / route: money in   | `#38BDF8` |
-| Roof: net inflow        | `#22C55E` |
-| Roof: net outflow       | `#EF4444` |
-| Roof: roughly balanced  | `#334155` |
 
 ---
 
@@ -104,8 +101,8 @@ Base class `.pill` — pill-shaped buttons with rounded corners.
 ### District Navigation
 
 ```css
-.district-nav        /* Container — shows .nb-dropdown on hover */
-.nb-dropdown         /* Flyout menu: positioned left of parent */
+.district-nav        /* Legend row container — shows .nb-dropdown on hover */
+.nb-dropdown         /* Flyout menu: positioned right of the legend row */
 .nb-dropdown-item    /* Menu item: 11px, left-aligned, hover highlight */
 ```
 
@@ -115,14 +112,13 @@ All panels share: `var(--color-surface)` background, `var(--color-border)` borde
 
 | Panel               | Position             | Key contents             |
 |----------------------|----------------------|--------------------------|
-| `#legend`            | Top-left fixed       | District swatches, visual encoding key |
+| `#legend`            | Top-left fixed       | District rows (net flow, click to fly there, hover for neighborhoods), collapsed reading key |
 | `#stats`             | Top-right fixed      | Aggregate stats          |
 | `#toolbar`           | Top-center fixed     | Date period, filters     |
 | `#timelapse-controls`| Below toolbar        | Play/pause, scrubber, speed |
 | `#tooltip`           | Follows cursor       | Building and trade hover details |
 | `#detail-card`       | Bottom-left fixed    | Selected building totals and top routes |
 | `#title-bar`         | Bottom-center fixed  | Project title            |
-| `#controls-hint`     | Right side fixed     | Night mode, camera presets, control hints |
 | `#filter-panel`      | Below timeline       | Filter inputs (toggled)  |
 
 ---
@@ -160,5 +156,7 @@ Sits in the `#stats` panel heading. Shows moon icon in dark mode, sun icon in li
 
 - `synth.js`, `model.js`, `layout.js` are pure modules with no DOM or Three.js dependency; keep them that way so `node --test tests/` can run them.
 - `app.js` owns rendering and interaction. Every building's visibility, color, and label is derived in `refreshExploration()` from `filterState`, `selectedKey`, and `hoveredKey`; change state and call it instead of painting instances elsewhere.
-- Dots are positioned purely from the playback time, so seeking, looping, and filter changes call `rebuildDots()` and never mutate dots incrementally.
+- Vehicles (called dots in the code) are positioned purely from the playback time, so seeking, looping, and filter changes call `rebuildDots()` and never mutate dots incrementally.
+- `layout.js` owns all street geometry. Buildings, park strips, routes, and the plaza stacks come from `computeCityLayout()`, `streetRoute()`, and `plazaSlot()`; the tests assert that no route crosses a building or stack, so change geometry there and not in `app.js`.
+- The theme drives the 3D scene too: `applySceneTheme()` sets sky, light, fog, and window glow, so dark is night and light is day.
 - Styles live in `styles.css` (desktop) and `mobile.css` (small screens).

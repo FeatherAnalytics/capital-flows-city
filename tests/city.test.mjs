@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateCity, SCENARIOS } from '../synth.js';
 import { aggregate, applyFilters, validateCity } from '../model.js';
-import { computeDistrictLayout, computeParkingLots, placeBuildings, GRID_PITCH } from '../layout.js';
+import { computeCityLayout, streetRoute, plazaSlot, tripTiming, BLOCK_PITCH, FOOTPRINT, STACK } from '../layout.js';
 
 const TODAY = new Date(2026, 11, 16);
 
@@ -37,22 +37,97 @@ test('aggregates conserve money and count accounts once', () => {
   }
 });
 
-test('every building is placed and none overlap', () => {
-  for (const scenario of Object.keys(SCENARIOS)) {
-    const city = generateCity({ seed: 99, scenario, today: TODAY });
-    const agg = aggregate(city.trades, city.securities);
-    const counts = {};
-    for (const b of Object.values(agg.buildings)) counts[b.district] = (counts[b.district] || 0) + 1;
-    const layout = computeDistrictLayout(counts);
-    const spots = Object.values(placeBuildings(agg.buildings, layout, computeParkingLots(layout, { Stocks: 1 })));
-    assert.equal(spots.length, Object.keys(agg.buildings).length);
-    for (let i = 0; i < spots.length; i++) {
-      for (let j = i + 1; j < spots.length; j++) {
-        const gap = Math.max(Math.abs(spots[i].x - spots[j].x), Math.abs(spots[i].z - spots[j].z));
-        assert.ok(gap >= GRID_PITCH - 1e-6);
-      }
+function edgeConnected(blocks) {
+  const seen = new Set([blocks[0]]);
+  const queue = [blocks[0]];
+  while (queue.length) {
+    const a = queue.pop();
+    for (const b of blocks) {
+      if (seen.has(b) || Math.abs(a.x - b.x) + Math.abs(a.z - b.z) !== BLOCK_PITCH) continue;
+      seen.add(b);
+      queue.push(b);
     }
   }
+  return seen.size === blocks.length;
+}
+
+// Catalogs of different sizes need rings of different depth around the plaza.
+function catalog(count) {
+  const securities = {};
+  for (let n = 0; n < count; n++) {
+    const district = ['Stocks', 'ETFs', 'Bonds'][n % 3], neighborhood = `N${n % 7}`;
+    const key = `${district}|${neighborhood}|T${n}`;
+    securities[key] = { key, district, neighborhood, ticker: `T${n}` };
+  }
+  return securities;
+}
+
+test('every security has its own lot, districts and neighborhoods are each one connected area, and addresses depend on the seed but not the scenario', () => {
+  const synthetic = generateCity({ seed: 99, today: TODAY }).securities;
+  for (const securities of [synthetic, catalog(12), catalog(900)]) {
+    const { lots, blocks } = computeCityLayout(securities);
+    assert.equal(new Set(Object.values(lots).map(lot => `${lot.x},${lot.z}`)).size, Object.keys(securities).length);
+    assert.equal(new Set(blocks.map(block => `${block.x},${block.z}`)).size, blocks.length);
+
+    const areas = {};
+    for (const block of blocks.filter(b => b.district)) {
+      (areas[block.district] ||= []).push(block);
+      (areas[`${block.district}|${block.neighborhood}`] ||= []).push(block);
+    }
+    for (const [name, members] of Object.entries(areas)) assert.ok(edgeConnected(members), `${name} is split`);
+  }
+  const otherScenario = generateCity({ seed: 99, scenario: 'flight', today: TODAY }).securities;
+  assert.deepEqual(computeCityLayout(otherScenario).lots, computeCityLayout(synthetic).lots);
+  const otherSeed = generateCity({ seed: 5, today: TODAY }).securities;
+  assert.notDeepEqual(Object.keys(computeCityLayout(otherSeed).lots), Object.keys(computeCityLayout(synthetic).lots));
+});
+
+test('trades drive on streets: no route cuts through a building or a waiting stack it is not visiting', () => {
+  const { securities, trades } = generateCity({ seed: 99, today: TODAY });
+  const { lots } = computeCityLayout(securities);
+  const square = FOOTPRINT / 2;
+  const obstacles = Object.values(lots).map(lot => ({ at: lot, x: lot.x, z: lot.z, halfX: square, halfZ: square }));
+  const stacks = new Map();
+  for (let index = 0; index < 4000; index++) {
+    const slot = plazaSlot(index, { x: index % 2 ? 1 : -1, z: index % 4 < 2 ? 1 : -1 });
+    stacks.set(`${slot.x},${slot.z}`, { x: slot.x, z: slot.z, halfX: STACK.width / 2, halfZ: STACK.length / 2 });
+  }
+  obstacles.push(...stacks.values());
+
+  const hits = (p, q, o) =>
+    Math.min(p.x, q.x) < o.x + o.halfX && Math.max(p.x, q.x) > o.x - o.halfX
+    && Math.min(p.z, q.z) < o.z + o.halfZ && Math.max(p.z, q.z) > o.z - o.halfZ;
+  const sameSpot = (o, spot) => o.x === spot.x && o.z === spot.z;
+  const assertClear = (a, b) => {
+    const points = streetRoute(a, b);
+    assert.deepEqual([points[0], points.at(-1)], [{ x: a.x, z: a.z }, { x: b.x, z: b.z }]);
+    const last = points.length - 2;
+    for (let n = 0; n <= last; n++) {
+      const p = points[n], q = points[n + 1];
+      if (p.x !== q.x && p.z !== q.z) assert.fail('a leg leaves the street grid');
+      for (const o of obstacles) {
+        // A route may only touch its own two ends, and only on its way out and in.
+        if ((n === 0 && sameSpot(o, a)) || (n === last && sameSpot(o, b))) continue;
+        if (hits(p, q, o)) assert.fail(`route ${JSON.stringify(points)} crosses ${o.x},${o.z}`);
+      }
+    }
+  };
+
+  trades.forEach((trade, index) => {
+    const from = lots[trade.fromKey], to = lots[trade.toKey];
+    const slot = plazaSlot(index, from);
+    assertClear(from, to);
+    assertClear(to, from);
+    assertClear(from, slot);
+    assertClear(slot, to);
+  });
+});
+
+test('a trip lasts exactly the time in cash, and only a trade with none gets the fixed dash', () => {
+  assert.deepEqual(tripTiming(40, 240), { duration: 40, travel: 4, dwell: 36 });
+  assert.deepEqual(tripTiming(1.5, 240), { duration: 1.5, travel: 1.5, dwell: 0 });
+  assert.deepEqual(tripTiming(0.22, 240), { duration: 0.22, travel: 0.22, dwell: 0 });
+  assert.deepEqual(tripTiming(0, 240), { duration: 1, travel: 1, dwell: 0 });
 });
 
 test('custom data is normalized or rejected, never silently wrong', () => {

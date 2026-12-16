@@ -2,7 +2,7 @@
 @media (max-width: 768px) {
   #legend {
     top: auto; bottom: 64px; left: 8px; right: auto;
-    min-width: 0; max-width: 200px; padding: 8px 14px;
+    min-width: 0; max-width: calc(50vw - 12px); padding: 8px 14px;
   }
   #legend .legend-body { display: none; }
   #legend.legend-expanded .legend-body { display: block; max-height: 50vh; overflow-y: auto; }
@@ -17,10 +17,12 @@
 
   #stats {
     top: auto; bottom: 64px; right: 8px; left: auto;
-    min-width: 0; max-width: 220px; padding: 8px 14px;
+    min-width: 0; max-width: calc(50vw - 12px); padding: 8px 14px;
   }
   #stats .stats-body { display: none; }
   #stats.stats-expanded .stats-body { display: block; }
+  #legend.legend-expanded, #stats.stats-expanded { left: 8px; right: 8px; max-width: none; bottom: 128px; }
+  #legend.legend-expanded .legend-encoding { max-width: none; }
 
   #toolbar {
     left: 8px; right: 8px; width: auto; transform: none;
@@ -36,13 +38,7 @@
   }
   #filter-panel > div { flex: 1 1 45%; min-width: 100px; }
 
-  #controls-hint {
-    top: 114px; left: 8px; right: 8px; width: auto; padding: 6px 8px;
-    flex-direction: row; gap: 6px; overflow-x: auto;
-  }
-  #controls-hint .pill { width: auto; }
-  #night-mode-btn { margin-bottom: 0; }
-  .nb-dropdown, .controls-text { display: none !important; }
+  .nb-dropdown { display: none !important; }
 
   #detail-card { left: 8px; right: 8px; bottom: 108px; width: auto; max-height: 40vh; }
 
@@ -55,7 +51,6 @@
 
 @media (max-width: 480px) {
   #legend, #stats { padding: 6px 10px; font-size: 11px; }
-  #legend .legend-encoding { display: none; }
 
   #toolbar-date { font-size: 10px; }
   #toolbar { padding: 6px 8px; gap: 8px; }
