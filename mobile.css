@@ -1,22 +1,22 @@
 /* ── Mobile responsive ── */
 @media (max-width: 768px) {
   #legend {
-    top: auto; bottom: 60px; left: 8px; right: auto;
+    top: auto; bottom: 64px; left: 8px; right: auto;
     min-width: 0; max-width: 200px; padding: 8px 14px;
   }
   #legend .legend-body { display: none; }
   #legend.legend-expanded .legend-body { display: block; max-height: 50vh; overflow-y: auto; }
-  #legend h3, #stats h3 { cursor: pointer; margin-bottom: 0; }
-  #legend h3::after, #stats h3::after {
+  #legend > h3, #stats h3 { cursor: pointer; margin-bottom: 0; }
+  #legend > h3::after, #stats h3::after {
     content: ' \25B6'; font-size: 8px; margin-left: 6px;
     display: inline-block; transition: transform 0.2s;
   }
-  #legend.legend-expanded h3::after, #stats.stats-expanded h3::after {
+  #legend.legend-expanded > h3::after, #stats.stats-expanded h3::after {
     transform: rotate(90deg);
   }
 
   #stats {
-    top: auto; bottom: 60px; right: 8px; left: auto;
+    top: auto; bottom: 64px; right: 8px; left: auto;
     min-width: 0; max-width: 220px; padding: 8px 14px;
   }
   #stats .stats-body { display: none; }
@@ -28,28 +28,36 @@
   }
 
   #timelapse-controls {
-    left: 8px; right: 8px; transform: none; min-width: 0; top: 56px;
+    left: 8px; right: 8px; transform: none; min-width: 0; top: 62px;
   }
 
   #filter-panel {
-    left: 8px; right: 8px; transform: none; flex-wrap: wrap; gap: 8px; top: 100px;
+    left: 8px; right: 8px; transform: none; flex-wrap: wrap; gap: 8px; top: 160px;
   }
   #filter-panel > div { flex: 1 1 45%; min-width: 100px; }
 
-  #controls-hint { display: none !important; }
+  #controls-hint {
+    top: 114px; left: 8px; right: 8px; width: auto; padding: 6px 8px;
+    flex-direction: row; gap: 6px; overflow-x: auto;
+  }
+  #controls-hint .pill { width: auto; }
+  #night-mode-btn { margin-bottom: 0; }
+  .nb-dropdown, .controls-text { display: none !important; }
 
-  #title-bar { padding: 6px 16px; }
+  #detail-card { left: 8px; right: 8px; bottom: 108px; width: auto; max-height: 40vh; }
+
+  #title-bar { padding: 6px 16px; left: 8px; right: 8px; transform: none; }
   #title-bar h1 { font-size: 13px; }
-  #title-bar p { font-size: 10px; }
+  #title-bar p { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  #tooltip, #flow-tooltip { max-width: calc(100vw - 32px); min-width: 0 !important; }
+  #tooltip { max-width: calc(100vw - 32px); min-width: 0 !important; }
 }
 
 @media (max-width: 480px) {
   #legend, #stats { padding: 6px 10px; font-size: 11px; }
   #legend .legend-encoding { display: none; }
 
-  #toolbar label { font-size: 10px; }
+  #toolbar-date { font-size: 10px; }
   #toolbar { padding: 6px 8px; gap: 8px; }
 
   #timelapse-controls #playback-speed { display: none; }

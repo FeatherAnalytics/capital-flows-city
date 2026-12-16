@@ -1,277 +1,227 @@
-// Synthetic data generator for Capital Flow Cityscape
-// Produces randomized financial flow data on each page load.
-// Seed via URL param: index.html?seed=42 for reproducible cities.
+// Synthetic trade generator. Securities are real names; every account, trade and
+// amount is generated from the seed. Same seed + scenario = same city.
 
-const DISTRICTS = ['Stocks', 'ETFs', 'Options', 'Bonds', 'Mutual Funds', 'Futures', 'Cash'];
-
-const DISTRICT_NEIGHBORHOODS = {
-  'Stocks': ['Common Stock', 'ADR', 'Preferred Stock', 'REIT', 'Finance', 'Manufacturing', 'Energy & Mining', 'Services', 'Retail', 'Construction', 'Transportation', 'Utilities', 'Wholesale', 'Real Estate'],
-  'ETFs': ['Equity ETF', 'Bond ETF', 'Broad Market ETF', 'Technology ETF', 'Healthcare ETF', 'International ETF', 'Dividend/Income ETF', 'Energy ETF', 'Financial ETF', 'Consumer ETF', 'Industrial ETF', 'Leveraged ETF', 'Commodity ETF', 'Real Estate ETF', 'Inverse ETF', 'Crypto ETF', 'Materials ETF', 'Utilities ETF', 'Vice ETF'],
-  'Options': ['Equity Options', 'ADR', 'Finance', 'Manufacturing', 'Energy & Mining', 'Services', 'Retail', 'Construction', 'Transportation', 'Utilities', 'Wholesale', 'Real Estate', 'Technology ETF', 'Healthcare ETF', 'Bond ETF', 'Broad Market ETF', 'Equity ETF', 'Energy ETF', 'Financial ETF', 'Consumer ETF', 'Leveraged ETF', 'Commodity ETF', 'Real Estate ETF', 'Inverse ETF', 'Industrial ETF', 'International ETF', 'Dividend/Income ETF', 'Crypto ETF', 'Utilities ETF', 'Vice ETF'],
-  'Bonds': ['Government Bond', 'Corporate Bond', 'Municipal Bond', 'Agency Bond', 'Certificate of Deposit', 'Foreign Government Bond'],
-  'Mutual Funds': ['Equity Fund', 'Bond Fund', 'Balanced/Target Date Fund', 'International Fund', 'Mutual Fund', 'Technology Fund', 'Energy Fund'],
-  'Futures': ['Futures Options'],
-  'Cash': ['Available Balance', 'Uninvested'],
+const SECURITIES = {
+  'Stocks': {
+    'Technology': ['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'META', 'AVGO', 'ORCL', 'CRM', 'ADBE', 'AMD', 'INTC', 'CSCO', 'QCOM', 'IBM', 'TXN', 'NOW', 'MU', 'PLTR', 'UBER', 'SHOP', 'SNOW', 'PANW', 'ANET'],
+    'Consumer': ['AMZN', 'TSLA', 'WMT', 'HD', 'COST', 'MCD', 'NKE', 'SBUX', 'TGT', 'LOW', 'DIS', 'NFLX', 'PG', 'KO', 'PEP', 'BKNG', 'ABNB', 'CMG', 'LULU', 'F', 'GM'],
+    'Financials': ['JPM', 'BAC', 'WFC', 'GS', 'MS', 'C', 'V', 'MA', 'AXP', 'BLK', 'SCHW', 'BRK.B', 'COIN', 'HOOD', 'PYPL', 'SOFI'],
+    'Healthcare': ['UNH', 'JNJ', 'LLY', 'PFE', 'MRK', 'ABBV', 'TMO', 'ABT', 'AMGN', 'CVS', 'ISRG', 'GILD', 'MRNA'],
+    'Energy': ['XOM', 'CVX', 'COP', 'SLB', 'OXY', 'EOG', 'PSX', 'MPC'],
+    'Industrials': ['BA', 'CAT', 'GE', 'HON', 'UPS', 'DE', 'LMT', 'RTX', 'UNP', 'FDX', 'MMM'],
+    'Utilities & Real Estate': ['NEE', 'DUK', 'SO', 'AMT', 'PLD', 'O', 'SPG'],
+    'Communication': ['T', 'VZ', 'TMUS', 'CMCSA'],
+  },
+  'ETFs': {
+    'Broad Market': ['SPY', 'VOO', 'IVV', 'VTI', 'QQQ', 'DIA', 'IWM'],
+    'Sector': ['XLK', 'XLF', 'XLE', 'XLV', 'XLY', 'XLI', 'XLU', 'XLP', 'SMH'],
+    'International': ['VEA', 'VWO', 'EFA', 'EEM'],
+    'Bond ETF': ['BND', 'AGG', 'TLT', 'IEF', 'SHY', 'LQD', 'HYG'],
+    'Dividend': ['SCHD', 'VYM', 'JEPI'],
+    'Commodity': ['GLD', 'SLV', 'USO'],
+    'Leveraged & Inverse': ['TQQQ', 'SQQQ', 'SOXL', 'UVXY'],
+    'Crypto': ['IBIT', 'ETHA'],
+  },
+  'Options': {
+    'Index Options': ['SPX', 'NDX', 'VIX', 'RUT'],
+    'ETF Options': ['SPY', 'QQQ', 'IWM', 'TLT', 'GLD'],
+    'Equity Options': ['AAPL', 'NVDA', 'TSLA', 'AMZN', 'MSFT', 'META', 'AMD', 'GOOGL', 'NFLX', 'PLTR', 'COIN'],
+  },
+  'Bonds': {
+    'Treasury': ['UST 3M', 'UST 2Y', 'UST 5Y', 'UST 10Y', 'UST 30Y', 'TIPS 10Y'],
+    'Corporate': ['AAPL 4.5% 2036', 'MSFT 3.3% 2035', 'JPM 5.0% 2034', 'BAC 4.6% 2033', 'T 4.9% 2037', 'VZ 4.4% 2034', 'WMT 4.1% 2033', 'XOM 3.5% 2040', 'GS 5.2% 2035', 'C 4.7% 2032', 'PFE 4.8% 2038', 'F 6.1% 2032'],
+    'Municipal': ['CA GO 2035', 'NY GO 2040', 'TX GO 2033', 'IL GO 2038', 'FL GO 2036'],
+    'Agency': ['FNMA 2031', 'FHLMC 2029', 'FHLB 2028'],
+  },
+  'Mutual Funds': {
+    'Index Fund': ['VFIAX', 'FXAIX', 'SWPPX', 'VTSAX', 'VTIAX'],
+    'Bond Fund': ['VBTLX', 'PTTRX', 'FXNAX'],
+    'Target Date': ['VFIFX', 'VTTSX', 'FFFHX'],
+    'Active Equity': ['AGTHX', 'FCNTX', 'PRGFX', 'DODGX'],
+    'Money Market': ['SPAXX', 'VMFXX', 'SWVXX'],
+  },
+  'Futures': {
+    'Equity Index': ['ES', 'NQ', 'YM', 'RTY'],
+    'Rates': ['ZN', 'ZB', 'ZT', 'SR3'],
+    'Energy': ['CL', 'NG'],
+    'Metals': ['GC', 'SI', 'HG'],
+    'Agriculture': ['ZC', 'ZS'],
+  },
+  'Cash': {
+    'Uninvested': ['CASH'],
+  },
 };
 
-const DISTRICT_BUILDING_COUNTS = {
-  'Stocks': [150, 200],
-  'ETFs': [120, 180],
-  'Options': [100, 160],
-  'Bonds': [80, 120],
-  'Mutual Funds': [40, 75],
-  'Futures': [20, 30],
-  'Cash': [1, 1],
+const DISTRICT_SHARE = { 'Stocks': 0.38, 'ETFs': 0.22, 'Options': 0.16, 'Bonds': 0.07, 'Mutual Funds': 0.06, 'Futures': 0.04, 'Cash': 0.07 };
+// Share of a district's trades placed by large accounts; drives trading concentration.
+const DISTRICT_INSTITUTIONAL = { 'Stocks': 0.06, 'ETFs': 0.08, 'Options': 0.1, 'Bonds': 0.3, 'Mutual Funds': 0.03, 'Futures': 0.35, 'Cash': 0.08 };
+
+const SAFE_HAVENS = { districts: ['Cash'], neighborhoods: ['Treasury', 'Agency', 'Money Market', 'Bond ETF', 'Bond Fund', 'Rates'], tickers: ['GLD', 'GC'] };
+
+export const SCENARIOS = {
+  balanced: {
+    label: 'Balanced day',
+    blurb: 'Ordinary two-way trading with no dominant theme',
+    stay: 0.55, boost: 1, afternoonSkew: 0,
+  },
+  rotation: {
+    label: 'Sector rotation',
+    blurb: 'Money leaves technology for energy, financials and industrials',
+    stay: 0.5, boost: 5, afternoonSkew: 0,
+    sell: { neighborhoods: ['Technology'], tickers: ['XLK', 'SMH', 'QQQ', 'TQQQ', 'SOXL', 'NQ', 'NDX'] },
+    buy: { neighborhoods: ['Energy', 'Financials', 'Industrials'], tickers: ['XLE', 'XLF', 'XLI', 'DIA', 'YM'] },
+  },
+  flight: {
+    label: 'Flight to safety',
+    blurb: 'Stocks and options are sold into cash, Treasuries and gold',
+    stay: 0.25, boost: 5, afternoonSkew: 0.35,
+    sell: { districts: ['Stocks', 'Options'], neighborhoods: ['Leveraged & Inverse', 'Crypto', 'Equity Index'] },
+    buy: SAFE_HAVENS,
+  },
 };
 
-const CONSONANTS = 'BCDFGHJKLMNPQRSTVWXYZ';
-const VOWELS = 'AEIOU';
-const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+export const MARKET_OPEN = 570;
+export const MARKET_CLOSE = 960;
+const TRADE_COUNT = 14000;
+const ACCOUNT_COUNT = 3000;
+const WHALE_COUNT = 60;
 
-function createPRNG(seed) {
-  let s = seed | 0;
-  if (s === 0) s = 1;
-  return function () {
-    s = (s * 16807 + 0) % 2147483647;
-    return s / 2147483647;
+export function createPRNG(seed) {
+  let a = seed >>> 0;
+  return function mulberry32() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-function randInt(rng, min, max) {
-  return min + Math.floor(rng() * (max - min + 1));
+function normal(rng) {
+  return Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
 }
 
-function pick(rng, arr) {
-  return arr[Math.floor(rng() * arr.length)];
+function exponential(rng, mean) {
+  return -Math.log(1 - rng()) * mean;
 }
 
-function logNormal(rng, mu, sigma) {
-  const u1 = rng();
-  const u2 = rng();
-  const z = Math.sqrt(-2 * Math.log(u1 + 1e-10)) * Math.cos(2 * Math.PI * u2);
-  return Math.exp(mu + sigma * z);
-}
-
-function exponential(rng, lambda) {
-  return -Math.log(rng() + 1e-10) / lambda;
-}
-
-function generateTicker(rng, length) {
-  let t = '';
-  for (let i = 0; i < length; i++) {
-    t += i % 2 === 0 ? pick(rng, CONSONANTS) : pick(rng, VOWELS);
-  }
-  return t;
-}
-
-function generateBondLabel(rng, ticker) {
-  const names = ['ACME CORP', 'GLOBAL INDUSTRIES', 'NATIONAL FINANCE', 'PREMIER HOLDINGS', 'UNITED SERVICES', 'PACIFIC RESOURCES', 'ATLANTIC CAPITAL', 'WESTERN ENERGY', 'NORTHERN TRUST', 'EASTERN UTILITIES', 'CENTRAL SYSTEMS', 'METRO GROUP', 'SUMMIT PARTNERS', 'COASTAL VENTURES', 'MOUNTAIN CAPITAL'];
-  const rate = (rng() * 8 + 0.5).toFixed(2);
-  const yr = 2025 + randInt(rng, 1, 10);
-  const mo = String(randInt(rng, 1, 12)).padStart(2, '0');
-  const dy = String(randInt(rng, 1, 28)).padStart(2, '0');
-  return `${pick(rng, names)} ${rate}%, ${mo}/${dy}/${yr}`;
-}
-
-function generateCUSIP(rng) {
-  let c = '';
-  for (let i = 0; i < 6; i++) c += String(randInt(rng, 0, 9));
-  c += pick(rng, ALPHA);
-  c += pick(rng, ALPHA);
-  c += String(randInt(rng, 0, 9));
-  return c;
-}
-
-function getMostRecentTradingDay() {
-  const now = new Date();
-  const holidays = [
-    '01-01', '01-20', '02-17', '04-18', '05-26', '06-19',
-    '07-04', '09-01', '11-27', '12-25',
-  ];
-  const d = new Date(now);
-  for (let i = 0; i < 10; i++) {
-    d.setDate(d.getDate() - (i === 0 ? 0 : 1));
-    const day = d.getDay();
-    if (day === 0 || day === 6) continue;
-    const mmdd = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (holidays.includes(mmdd)) continue;
-    if (d.getHours() < 16 && i === 0) {
-      d.setDate(d.getDate() - 1);
-      continue;
+function weightedPicker(items, weightOf) {
+  const cumulative = [];
+  let total = 0;
+  for (const item of items) cumulative.push(total += weightOf(item));
+  return function pick(rng) {
+    const target = rng() * total;
+    let lo = 0, hi = cumulative.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cumulative[mid] > target) hi = mid; else lo = mid + 1;
     }
-    return d;
-  }
-  return now;
+    return items[lo];
+  };
 }
 
-function formatDate(d) {
+function matches(security, group) {
+  if (!group) return false;
+  return (group.districts || []).includes(security.district)
+    || (group.neighborhoods || []).includes(security.neighborhood)
+    || (group.tickers || []).includes(security.ticker);
+}
+
+// Market holidays are ignored: this is the last weekday before today.
+function lastTradingDay(today) {
+  const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function groupByDistrict(buildingRegistry) {
-  const keys = Object.keys(buildingRegistry);
-  const byDistrict = {};
-  for (const key of keys) {
-    const d = buildingRegistry[key].district;
-    if (!byDistrict[d]) byDistrict[d] = [];
-    byDistrict[d].push(key);
-  }
-  return { keys, byDistrict };
-}
-
-function pickFlowPair(rng, buildingRegistry, buildingKeys, districtKeys, crossDistrictRatio) {
-  const crossDistrict = rng() < crossDistrictRatio;
-  const fromKey = pick(rng, buildingKeys);
-  const fromEntry = buildingRegistry[fromKey];
-
-  let toKey;
-  if (crossDistrict) {
-    const otherDistricts = DISTRICTS.filter(d => d !== fromEntry.district && districtKeys[d]?.length);
-    if (otherDistricts.length > 0) {
-      toKey = pick(rng, districtKeys[pick(rng, otherDistricts)]);
-    } else {
-      toKey = pick(rng, buildingKeys);
+function buildSecurities(rng) {
+  const securities = {};
+  for (const [district, neighborhoods] of Object.entries(SECURITIES)) {
+    const districtSize = Object.values(neighborhoods).reduce((n, list) => n + list.length, 0);
+    for (const [neighborhood, tickers] of Object.entries(neighborhoods)) {
+      tickers.forEach((ticker, rank) => {
+        const key = `${district}|${neighborhood}|${ticker}`;
+        // Listed roughly most-traded first; jitter reshuffles popularity per city.
+        const popularity = Math.exp(normal(rng) * 0.6) / Math.pow(rank + 2, 0.8);
+        const institutional = Math.min(0.95, Math.max(0, DISTRICT_INSTITUTIONAL[district] + normal(rng) * 0.2));
+        securities[key] = {
+          key, district, neighborhood, ticker,
+          label: district === 'Options' ? `${ticker} options` : ticker,
+          weight: popularity * DISTRICT_SHARE[district] / districtSize,
+          institutional,
+        };
+      });
     }
-  } else {
-    const same = districtKeys[fromEntry.district];
-    toKey = same.length > 1 ? pick(rng, same.filter(k => k !== fromKey)) : pick(rng, buildingKeys);
   }
-  return { fromEntry, toEntry: buildingRegistry[toKey] };
+  return securities;
 }
 
-function parseSeed() {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const s = params.get('seed');
-    if (s !== null && s !== '') {
-      const n = parseInt(s, 10);
-      if (!isNaN(n)) return { seed: n, explicit: true };
-    }
-  } catch (e) { /* ignore */ }
-  return { seed: Date.now() & 0x7FFFFFFF, explicit: false };
+function buildAccounts(rng) {
+  const accounts = [];
+  for (let i = 0; i < ACCOUNT_COUNT; i++) {
+    const whale = i < WHALE_COUNT;
+    accounts.push({
+      id: `SYN${String(i + 1).padStart(5, '0')}`,
+      whale,
+      activity: Math.pow(1 - rng(), -0.6),
+      typicalTrade: Math.exp((whale ? 11.0 : 8.0) + normal(rng) * 0.7),
+    });
+  }
+  return accounts;
 }
 
-export function generateCityData() {
-  const { seed, explicit: seedExplicit } = parseSeed();
+function sampleMinute(rng, afternoonSkew) {
+  const span = MARKET_CLOSE - MARKET_OPEN;
+  const r = rng();
+  let minute;
+  if (r < 0.3 * (1 - afternoonSkew)) minute = MARKET_OPEN + exponential(rng, 40);
+  else if (r < 0.55 + 0.4 * afternoonSkew) minute = MARKET_CLOSE - exponential(rng, 45 + 120 * afternoonSkew);
+  else minute = MARKET_OPEN + rng() * span;
+  return Math.min(MARKET_CLOSE - 0.01, Math.max(MARKET_OPEN, minute));
+}
+
+export function generateCity({ seed, scenario = 'balanced', today = new Date() }) {
+  const config = SCENARIOS[scenario];
+  if (!config) throw new Error(`Unknown scenario "${scenario}"`);
   const rng = createPRNG(seed);
-  const tradeDate = formatDate(getMostRecentTradingDay());
-  const buildingRegistry = {};
-  const usedTickers = new Set();
 
-  for (const district of DISTRICTS) {
-    const [minB, maxB] = DISTRICT_BUILDING_COUNTS[district];
-    const count = randInt(rng, minB, maxB);
-    const neighborhoods = DISTRICT_NEIGHBORHOODS[district];
+  const securities = buildSecurities(rng);
+  const all = Object.values(securities);
+  const accounts = buildAccounts(rng);
 
-    for (let i = 0; i < count; i++) {
-      let ticker, label;
-      if (district === 'Cash') {
-        ticker = 'CASH';
-        label = 'Available Cash';
-      } else if (district === 'Bonds') {
-        ticker = generateCUSIP(rng);
-        while (usedTickers.has(ticker)) ticker = generateCUSIP(rng);
-        label = generateBondLabel(rng, ticker);
-      } else {
-        const len = randInt(rng, 3, 4);
-        ticker = generateTicker(rng, len);
-        while (usedTickers.has(ticker)) ticker = generateTicker(rng, randInt(rng, 3, 5));
-        label = ticker;
-      }
-      usedTickers.add(ticker);
-
-      const neighborhood = pick(rng, neighborhoods);
-      const key = `${district}|${neighborhood}|${ticker}`;
-      buildingRegistry[key] = { district, neighborhood, ticker, label };
-    }
+  const pickSeller = weightedPicker(all, s => s.weight * (matches(s, config.sell) ? config.boost : 1));
+  const buyWeight = s => s.weight * (matches(s, config.buy) ? config.boost : 1);
+  const pickBuyerAnywhere = weightedPicker(all, buyWeight);
+  const pickBuyerInDistrict = {};
+  for (const district of Object.keys(SECURITIES)) {
+    pickBuyerInDistrict[district] = weightedPicker(all.filter(s => s.district === district), buyWeight);
   }
+  const pickRetail = weightedPicker(accounts.filter(a => !a.whale), a => a.activity);
+  const pickWhale = weightedPicker(accounts.filter(a => a.whale), a => a.activity);
 
-  const { keys: buildingKeys, byDistrict: districtKeys } = groupByDistrict(buildingRegistry);
+  const trades = [];
+  while (trades.length < TRADE_COUNT) {
+    const from = pickSeller(rng);
+    const to = rng() < config.stay ? pickBuyerInDistrict[from.district](rng) : pickBuyerAnywhere(rng);
+    if (to.key === from.key) continue;
 
-  const rows = [];
-  const targetRows = randInt(rng, 8000, 15000);
-  const crossDistrictRatio = 0.35 + rng() * 0.1;
+    const institutional = (from.institutional + to.institutional) / 2;
+    const account = rng() < institutional ? pickWhale(rng) : pickRetail(rng);
+    const minute = sampleMinute(rng, config.afternoonSkew);
+    const parksInCash = from.district !== 'Cash' && to.district !== 'Cash';
+    const minutesInCash = parksInCash ? Math.min(exponential(rng, 20), MARKET_CLOSE - minute) : 0;
 
-  for (let i = 0; i < targetRows; i++) {
-    const { fromEntry, toEntry } = pickFlowPair(rng, buildingRegistry, buildingKeys, districtKeys, crossDistrictRatio);
-
-    const sellAmount = logNormal(rng, 7.8, 3.0);
-    const buyAmount = sellAmount * (0.95 + rng() * 0.1);
-    const flowCount = Math.max(1, Math.round(logNormal(rng, 0.7, 1.5)));
-    const uniqueAccounts = Math.max(1, Math.ceil(flowCount * (0.1 + rng() * 0.5)));
-    const avgHoursInCash = exponential(rng, 1.4);
-
-    rows.push({
-      from_district: fromEntry.district,
-      to_district: toEntry.district,
-      from_neighborhood: fromEntry.neighborhood,
-      to_neighborhood: toEntry.neighborhood,
-      from_building: fromEntry.ticker,
-      to_building: toEntry.ticker,
-      from_building_label: fromEntry.label,
-      to_building_label: toEntry.label,
-      trade_date: tradeDate,
-      flow_count: flowCount,
-      unique_accounts: uniqueAccounts,
-      total_sell_amount: Math.round(sellAmount * 100) / 100,
-      total_buy_amount: Math.round(buyAmount * 100) / 100,
-      avg_hours_in_cash: Math.round(avgHoursInCash * 100) / 100,
+    trades.push({
+      account: account.id,
+      minute: Math.round(minute * 100) / 100,
+      fromKey: from.key,
+      toKey: to.key,
+      amount: Math.round(account.typicalTrade * Math.exp(normal(rng) * 0.5) * 100) / 100,
+      minutesInCash: Math.round(minutesInCash * 100) / 100,
     });
   }
+  trades.sort((a, b) => a.minute - b.minute);
 
-  console.log(`Synthetic city: seed=${seed}${seedExplicit ? ' (from URL)' : ''}, ${buildingKeys.length} buildings, ${rows.length} flows`);
-
-  return { rows, buildingRegistry, tradeDate, seed, seedExplicit };
-}
-
-function marketActivityCurve(minute) {
-  if (minute < 180) return 0.05 + (minute / 180) * 0.05;
-  if (minute < 540) return 0.1 + ((minute - 180) / 360) * 0.4;
-  if (minute < 570) return 0.8 + ((minute - 540) / 30) * 0.2;
-  if (minute < 960) return 0.7 + Math.sin((minute - 570) / 390 * Math.PI) * 0.3;
-  if (minute < 1020) return 0.5 - ((minute - 960) / 60) * 0.3;
-  return 0.05 + ((1440 - minute) / 420) * 0.1;
-}
-
-export function generateBucketFlows(startMinute, buildingRegistry, seed) {
-  const bucketSeed = ((seed || 1) * 31 + startMinute * 7919) & 0x7FFFFFFF;
-  const rng = createPRNG(bucketSeed);
-
-  const { keys: buildingKeys, byDistrict: districtKeys } = groupByDistrict(buildingRegistry);
-  if (buildingKeys.length === 0) return { flows: [], totalRows: 0 };
-
-  const activity = marketActivityCurve(startMinute);
-  const flowCount = Math.round(50 + activity * 450);
-  const totalRows = Math.round(flowCount * (5 + rng() * 25));
-
-  const flows = [];
-  for (let i = 0; i < flowCount; i++) {
-    const { fromEntry, toEntry } = pickFlowPair(rng, buildingRegistry, buildingKeys, districtKeys, 0.38);
-
-    const sellAmount = logNormal(rng, 7.4, 2.5);
-    const buyAmount = sellAmount * (0.95 + rng() * 0.1);
-    const minutesInCash = exponential(rng, 0.025);
-    const firstSellMinutes = startMinute + rng() * 5;
-    const accountId = `SYN${String(bucketSeed + i).padStart(8, '0')}`;
-
-    flows.push({
-      account_id: accountId,
-      from_building: fromEntry.ticker,
-      to_building: toEntry.ticker,
-      from_district: fromEntry.district,
-      to_district: toEntry.district,
-      from_building_label: fromEntry.label,
-      to_building_label: toEntry.label,
-      from_neighborhood: fromEntry.neighborhood,
-      to_neighborhood: toEntry.neighborhood,
-      sell_amount: Math.round(sellAmount * 100) / 100,
-      buy_amount: Math.round(buyAmount * 100) / 100,
-      minutes_in_cash: Math.round(Math.min(minutesInCash, 1440) * 100) / 100,
-      first_sell_minutes: Math.round(firstSellMinutes * 100) / 100,
-      from_trade_count: randInt(rng, 1, 8),
-      to_trade_count: randInt(rng, 1, 8),
-    });
-  }
-
-  return { flows, totalRows };
+  for (const s of all) { delete s.weight; delete s.institutional; }
+  return { seed, scenario, tradeDate: lastTradingDay(today), securities, trades };
 }
